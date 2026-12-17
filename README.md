@@ -28,16 +28,27 @@ Windows window buttons (with Snap Layouts). It also imports your saved sessions 
 Port forwarding, more than two panes, SFTP rename/delete, jump hosts (imported but not used yet), serial/telnet/RDP connections
 (imported and shown, but can't connect yet), snippets, settings screen, sync, Termius import, auto-update, code signing.
 
-## Run it on Windows
+## Get the installer
 
-Needs Node.js 22+ and, for the `node-pty` native module, the Visual Studio Build Tools "Desktop development with C++" workload.
+Every push to `main` builds a Windows installer with GitHub Actions (`.github/workflows/build-windows.yml`).
+Open the repo's **Actions** tab, pick the latest "Build Windows installer" run, and download **KiriXterm-Windows-Setup**
+from Artifacts. Pushing a tag like `v0.2.0` also publishes it as a GitHub Release.
+The installer isn't code-signed yet, so Windows SmartScreen will warn you: click "More info", then "Run anyway".
+
+## Run from source on Windows
+
+You only need Node.js 22 or newer. No Visual Studio or C++ tools are required: the terminal module (`node-pty`)
+ships prebuilt Windows binaries.
 
 ```powershell
-npm install          # also rebuilds node-pty for Electron
-npm run dev          # starts the app with hot reload
-npm test             # importer tests
-npm run dist:win     # builds dist\KiriXterm-Setup-0.1.0.exe
+npm.cmd install        # in PowerShell use npm.cmd, or allow scripts once with:
+                       #   Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+npm.cmd run dev        # starts the app with hot reload
+npm.cmd test           # importer tests
+npm.cmd run dist:win   # builds dist\KiriXterm-Setup-0.1.0.exe
 ```
+
+If an earlier install failed, delete the `node_modules` folder first and run `npm.cmd install` again.
 
 ## Layout
 
