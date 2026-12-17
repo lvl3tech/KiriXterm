@@ -20,7 +20,7 @@ import { detectShells } from './shells'
 import { store } from './store'
 import { folderPath } from './library'
 import { expandPath, logFilePath } from './sessionLog'
-import { homedir } from 'node:os'
+import { homedir, release as osRelease } from 'node:os'
 import { desktop } from './desktop'
 import { lock } from './lock'
 import { autoBackup, backupNow, listBackups, readBackup, restoreBackup } from './backup'
@@ -620,6 +620,13 @@ function registerIpcRest() {
       ? `codex -c mcp_servers.kirixterm.url=${mcp.url} -c mcp_servers.kirixterm.http_headers.Authorization="Bearer ${mcp.bearer}"`
       : `claude mcp add --transport http kirixterm ${mcp.url} --header "Authorization: Bearer ${mcp.bearer}"`
   })
+  ipcMain.handle('app:systemInfo', () => ({
+    version: app.getVersion(),
+    os: osRelease(),
+    arch: process.arch,
+    electron: process.versions.electron,
+    chrome: process.versions.chrome
+  }))
   ipcMain.handle('ai:chat', (e, providerId: string, messages: ChatMessage[]) => {
     lock.guard()
     const p = store.listAiProviders().find((x) => x.id === providerId)
@@ -710,7 +717,8 @@ app.whenReady().then(() => {
     win: () => win,
     settings: () => store.getSettings(),
     hosts: () => store.listHosts(),
-    connect: (hostId) => win?.webContents.send('app:connect', hostId)
+    connect: (hostId) => win?.webContents.send('app:connect', hostId),
+    report: (kind) => win?.webContents.send('app:report', kind)
   })
   createWindow()
   lock.init(() => store.getSettings())

@@ -102,6 +102,8 @@ const api: KiriApi = {
   app: {
     openExternal: (url) => ipcRenderer.send('app:openExternal', url),
     version: () => ipcRenderer.invoke('app:version'),
+    systemInfo: () => ipcRenderer.invoke('app:systemInfo'),
+    onReport: (cb) => on('app:report', cb),
     onConnectHost: (cb) => on('app:connect', cb),
     onNotice: (cb) => on('app:notice', cb)
   },

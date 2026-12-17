@@ -1,3 +1,4 @@
+import type { ReportKind, SystemInfo } from './report'
 import type { AgentStatus, AiProvider, ChatMessage } from './ai'
 import type { Snippet } from './snippets'
 import type { HighlightRule } from './highlight'
@@ -539,6 +540,10 @@ export interface KiriApi {
   app: {
     openExternal(url: string): void
     version(): Promise<string>
+    /** App, Windows and Electron versions for a bug report. Nothing about the user or their hosts. */
+    systemInfo(): Promise<SystemInfo>
+    /** The tray's Report a bug or Request a feature item was picked. */
+    onReport(cb: (kind: ReportKind) => void): () => void
     /** A host picked in the tray menu. */
     onConnectHost(cb: (hostId: string) => void): () => void
     /** A message for the user from the main process (e.g. the hotkey is taken). */
