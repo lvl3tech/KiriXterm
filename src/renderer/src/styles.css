@@ -301,6 +301,7 @@ code, kbd { font-family: var(--mono); font-size: 11px; background: var(--raised-
 .modal label.choice.sel { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
 .choice input { margin-top: 2px; accent-color: var(--accent); }
 .choice > span { display: flex; flex-direction: column; gap: 2px; }
+pre.info-box { margin: 6px 0 0; white-space: pre-wrap; font: 11.5px/1.45 Consolas, monospace; }
 .info-box { padding: 9px 12px; border-radius: 9px; background: var(--input); font-size: 12.5px; }
 .modal label.check { flex-direction: row; align-items: center; }
 .toast { display: flex; align-items: center; gap: 10px; padding: 8px 10px 8px 16px; }

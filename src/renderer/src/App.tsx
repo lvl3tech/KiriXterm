@@ -5,6 +5,8 @@ import { DEFAULT_SERIAL, DEFAULT_SETTINGS, type Credential, type Folder, type Ho
 import { AiPanel } from './components/AiPanel'
 import { CommandPalette } from './components/CommandPalette'
 import { ExportDialog } from './components/ExportDialog'
+import { ReportDialog } from './components/ReportDialog'
+import type { ReportKind } from '@shared/report'
 import { COLORS as TAB_COLORS, FolderEditor, HostEditor } from './components/HostEditor'
 import { HostNotes } from './components/HostNotes'
 import { LockScreen, McpSuggestions, UpdateNotice } from './components/Guard'
@@ -61,6 +63,7 @@ export function App() {
   const [editingFolder, setEditingFolder] = useState<{ folder?: Folder; parentId?: string }>()
   const [importing, setImporting] = useState(false)
   const [palette, setPalette] = useState(false)
+  const [report, setReport] = useState<ReportKind>()
   const [sidebar, setSidebar] = useState(true)
   const [ai, setAi] = useState(() => localStorage.getItem('ai.open') === '1')
   const [sftp, setSftp] = useState(false)
@@ -233,7 +236,8 @@ export function App() {
         const h = hostsRef.current.find((x) => x.id === id)
         if (h) connectRef.current(h)
       }),
-      k.app.onNotice((m) => setToast({ msg: m, n: Date.now() }))
+      k.app.onNotice((m) => setToast({ msg: m, n: Date.now() })),
+      k.app.onReport(setReport)
     ]
     return () => offs.forEach((f) => f())
   }, [])
@@ -1003,6 +1007,7 @@ export function App() {
           onRemoveProvider={removeProvider}
           trashVersion={trashVersion}
           onRestored={reloadAll}
+          onReport={setReport}
           onClose={() => {
             setSettingsOpen(undefined)
             setFocusSnippet(undefined)
@@ -1089,6 +1094,7 @@ export function App() {
           }}
         />
       )}
+      {report && <ReportDialog kind={report} onClose={() => setReport(undefined)} />}
       {exportScope && <ExportDialog scope={exportScope} onClose={() => setExportScope(undefined)} />}
       {tabMenu && <ContextMenu {...tabMenu} onClose={() => setTabMenu(undefined)} />}
       <McpSuggestions />

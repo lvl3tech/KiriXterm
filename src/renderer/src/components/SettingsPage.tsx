@@ -7,6 +7,7 @@ import { askedVars, type Snippet } from '@shared/snippets'
 import { comboOf, conflicts, keyCapture, keyFor, SHORTCUTS } from '@shared/shortcuts'
 import { parseSettingsJson } from '@shared/settingsJson'
 import type { BackupInfo, UpdateInfo } from '@shared/types'
+import type { ReportKind } from '@shared/report'
 import { pathText } from '../tree'
 import { AiProviders } from './AiProviders'
 import { errText } from './ui'
@@ -32,6 +33,7 @@ const SECTIONS: { id: SettingsSection; label: string; icon: ReactNode }[] = [
 export const ACCENTS = ['#7c5cff', '#0a84ff', '#30b0c7', '#30d158', '#ff9f0a', '#ff375f', '#bf5af2', '#8e8e93']
 
 interface Props {
+  onReport: (kind: ReportKind) => void
   settings: Settings
   shells: ShellProfile[]
   credentials: Credential[]
@@ -357,7 +359,7 @@ export function SettingsPage(p: Props) {
             {p.section === 'hosts' && <Workspaces settings={s} onChange={set} />}
             {p.section === 'data' && !needle && <DataPanels settings={s} onChange={set} />}
             {p.section === 'trash' && <Trash version={p.trashVersion} onRestored={p.onRestored} />}
-            {p.section === 'about' && <About />}
+            {p.section === 'about' && <About onReport={p.onReport} />}
           </>
         )}
       </div>
@@ -985,7 +987,7 @@ function Trash({ version, onRestored }: { version: number; onRestored: () => voi
   )
 }
 
-function About() {
+function About({ onReport }: { onReport: (k: ReportKind) => void }) {
   const [v, setV] = useState('')
   useEffect(() => {
     window.kiri.app.version().then(setV)
@@ -997,6 +999,18 @@ function About() {
           <span>KiriXterm {v}</span>
           <span className="hint">Your hosts and settings are saved in %APPDATA%\KiriXterm\kirixterm.json. Passwords and API keys inside it are encrypted with Windows DPAPI.</span>
         </div>
+      </div>
+      <div className="set-row">
+        <div className="set-label">
+          <span>Feedback</span>
+          <span className="hint">Found a bug, or want something added? Write it up here and it opens as a draft issue on GitHub.</span>
+        </div>
+        <button className="btn small" onClick={() => onReport('bug')}>
+          Report a bug
+        </button>
+        <button className="btn small" onClick={() => onReport('feature')}>
+          Request a feature
+        </button>
       </div>
       <div className="set-row">
         <div className="set-label">

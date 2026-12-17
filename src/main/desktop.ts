@@ -1,3 +1,4 @@
+import type { ReportKind } from '@shared/report'
 import { app, globalShortcut, Menu, nativeImage, screen, Tray, type BrowserWindow, type Rectangle } from 'electron'
 import { keyFor, toAccelerator } from '@shared/shortcuts'
 import type { Host, Settings } from '@shared/types'
@@ -12,7 +13,7 @@ let quitting = false
 let hotkey = ''
 /** Where the window was before drop-down mode moved it, to put it back when the mode is turned off. */
 let normalBounds: Rectangle | undefined
-let deps: { win: () => BrowserWindow | undefined; settings: () => Settings; hosts: () => Host[]; connect: (hostId: string) => void }
+let deps: { win: () => BrowserWindow | undefined; settings: () => Settings; hosts: () => Host[]; connect: (hostId: string) => void; report: (kind: ReportKind) => void }
 
 app.on('before-quit', () => (quitting = true))
 
@@ -82,6 +83,9 @@ export const desktop = {
         ...(recent.length
           ? [{ label: 'Recent', enabled: false }, ...recent.map((h) => ({ label: h.name, click: () => (desktop.show(), deps.connect(h.id)) }))]
           : [{ label: 'No recent hosts', enabled: false }]),
+        { type: 'separator' },
+        { label: 'Report a bug…', click: () => (desktop.show(), deps.report('bug')) },
+        { label: 'Request a feature…', click: () => (desktop.show(), deps.report('feature')) },
         { type: 'separator' },
         { label: 'Quit KiriXterm', click: () => app.quit() }
       ])
