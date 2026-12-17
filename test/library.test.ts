@@ -172,3 +172,13 @@ describe('jump hosts and login scripts', () => {
     expect(lib.parseProxyJump(undefined)).toEqual([])
   })
 })
+
+describe('system-wide hotkey', () => {
+  it('turns recorded combos into Electron accelerators', async () => {
+    const { toAccelerator } = await import('../src/shared/shortcuts')
+    expect(toAccelerator('Ctrl+`')).toBe('Control+`')
+    expect(toAccelerator('Ctrl+Alt+Space')).toBe('Control+Alt+Space')
+    expect(toAccelerator('Win+Shift+Esc')).toBe('Super+Shift+Escape')
+    expect(toAccelerator('Ctrl++')).toBe('Control+Plus')
+  })
+})

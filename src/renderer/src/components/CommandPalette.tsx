@@ -1,12 +1,14 @@
-import { Monitor, Server } from 'lucide-react'
+import { LayoutGrid, Monitor, Server } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import type { Folder, Host, ShellProfile } from '@shared/types'
+import type { Folder, Host, ShellProfile, Workspace } from '@shared/types'
 import { pathText } from '../tree'
 
-type Item = { key: string; label: string; sub?: string; icon: 'host' | 'shell'; run: () => void }
+type Item = { key: string; label: string; sub?: string; icon: 'host' | 'shell' | 'workspace'; run: () => void }
 
-export function CommandPalette({ hosts, folders, shells, onConnect, onOpenShell, onClose }: {
+export function CommandPalette({ hosts, folders, shells, workspaces = [], onConnect, onOpenShell, onOpenWorkspace, onClose }: {
   hosts: Host[]
+  workspaces?: Workspace[]
+  onOpenWorkspace?: (w: Workspace) => void
   folders: Folder[]
   shells: ShellProfile[]
   onConnect: (h: Host) => void
@@ -18,6 +20,7 @@ export function CommandPalette({ hosts, folders, shells, onConnect, onOpenShell,
   const byId = useMemo(() => new Map(folders.map((f) => [f.id, f])), [folders])
   const items = useMemo<Item[]>(() => {
     const all: Item[] = [
+      ...workspaces.map((w) => ({ key: 'ws-' + w.id, label: w.name, sub: `Workspace · ${w.tabs.length} tab${w.tabs.length === 1 ? '' : 's'}`, icon: 'workspace' as const, run: () => onOpenWorkspace?.(w) })),
       ...hosts.map((h) => {
         const path = pathText(byId, h.folderId)
         return { key: h.id, label: h.name, sub: `${path ? path + ' · ' : ''}${h.username ? h.username + '@' : ''}${h.host ?? ''}`, icon: 'host' as const, run: () => onConnect(h) }
@@ -26,7 +29,7 @@ export function CommandPalette({ hosts, folders, shells, onConnect, onOpenShell,
     ]
     const n = q.toLowerCase()
     return n ? all.filter((i) => (i.label + ' ' + (i.sub ?? '')).toLowerCase().includes(n)) : all
-  }, [q, hosts, shells, onConnect, onOpenShell, byId])
+  }, [q, hosts, shells, workspaces, onConnect, onOpenShell, onOpenWorkspace, byId])
 
   return (
     <div className="modal-backdrop top" onMouseDown={onClose}>
@@ -59,7 +62,7 @@ export function CommandPalette({ hosts, folders, shells, onConnect, onOpenShell,
                 onClose()
               }}
             >
-              {it.icon === 'host' ? <Server size={15} className="row-icon" /> : <Monitor size={15} className="row-icon" />}
+              {it.icon === 'host' ? <Server size={15} className="row-icon" /> : it.icon === 'workspace' ? <LayoutGrid size={15} className="row-icon" /> : <Monitor size={15} className="row-icon" />}
               <span className="row-name">{it.label}</span>
               <span className="row-sub">{it.sub}</span>
             </button>

@@ -92,6 +92,16 @@ Windows window buttons (with Snap Layouts). It also imports your saved sessions 
   Enter tries now. Right-click a tab › Reconnect all disconnected.
 - **Known hosts manager** in Settings › Connections: see trusted host keys and forget one after a device is replaced.
 
+- **Tab names and colors**: double-click a tab to rename it; right-click › Tab color. Host tabs use the host's color unless
+  you pick one.
+- **Workspaces**: save the open tabs (names, colors and split) and open them again in one go, from Workspaces in the status
+  bar or from Quick connect. Manage them in Settings › Hosts & folders.
+- **Host notes**: rack, circuit IDs, quirks. Edit them in the host editor or from Notes in the status bar. They show in the
+  host's tooltip, and the host filter searches them.
+- **Tray and hotkey**: an optional notification-area icon with recent hosts, close to tray, and a system-wide show/hide key
+  (Settings › Keyboard shortcuts).
+- **Drop-down mode**: the show/hide key drops KiriXterm from the top of the screen, like a Quake console.
+
 ## Not yet
 
 Port forwarding, more than two panes, SFTP rename/delete, RDP and VNC connections (imported and shown, but can't connect

@@ -58,6 +58,8 @@ export interface Host {
   jumpHostIds?: string[]
   /** Steps run after connecting (expect / send / wait / enable). Empty means the folder's. */
   loginScript?: string
+  /** Free-text notes (rack location, circuit IDs, quirks). Shown on the card and in the tab. */
+  notes?: string
   /** Serial console settings (protocol 'serial'). The COM port is kept in `host`. */
   serial?: SerialOptions
   /** A shared credential whose password "Send enable password" types (for Cisco/Aruba enable mode). */
@@ -215,6 +217,24 @@ export interface RemoteEntry {
 
 export type SessionStatus = 'connecting' | 'connected' | 'closed' | 'error'
 
+/** One tab in a workspace: what it opens, plus the user's own tab name and color. */
+export interface WorkspaceTab {
+  kind: 'host' | 'local'
+  /** Host id or shell profile id. */
+  target: string
+  title: string
+  name?: string
+  color?: string
+}
+
+export interface Workspace {
+  id: string
+  name: string
+  tabs: WorkspaceTab[]
+  /** Index of the tab shown in the right pane, if the workspace was split. */
+  splitIndex?: number
+}
+
 export interface Settings {
   // Appearance
   theme: 'system' | 'light' | 'dark'
@@ -230,6 +250,17 @@ export interface Settings {
   showStatusBar: boolean
   restoreTabs: boolean
   vibrancy: 'none' | 'acrylic' | 'mica'
+  // Window
+  /** Keep an icon in the notification area (tray). */
+  trayIcon: boolean
+  /** Closing the main window hides it to the tray instead of quitting. */
+  closeToTray: boolean
+  /** The show/hide hotkey drops the window down from the top of the screen. */
+  dropDown: boolean
+  /** Drop-down height, as a percentage of the screen. */
+  dropDownHeight: number
+  /** Saved sets of tabs to open together. */
+  workspaces: Workspace[]
   // Hosts
   hostSort: 'name' | 'recent' | 'manual'
   // Terminal
@@ -296,6 +327,11 @@ export const DEFAULT_SETTINGS: Settings = {
   splitRatio: 0.5,
   showStatusBar: true,
   restoreTabs: false,
+  trayIcon: false,
+  closeToTray: false,
+  dropDown: false,
+  dropDownHeight: 50,
+  workspaces: [],
   vibrancy: 'none',
   hostSort: 'name',
   fontFamily: '"Cascadia Code", "JetBrains Mono", Consolas, monospace',
@@ -456,7 +492,14 @@ export interface KiriApi {
     installAgent(agentId: string, cols: number, rows: number): Promise<string>
   }
   settings: { get(): Promise<Settings>; set(s: Partial<Settings>): Promise<Settings> }
-  app: { openExternal(url: string): void; version(): Promise<string> }
+  app: {
+    openExternal(url: string): void
+    version(): Promise<string>
+    /** A host picked in the tray menu. */
+    onConnectHost(cb: (hostId: string) => void): () => void
+    /** A message for the user from the main process (e.g. the hotkey is taken). */
+    onNotice(cb: (message: string) => void): () => void
+  }
   window: {
     minimize(): void
     maximize(): void

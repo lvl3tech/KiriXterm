@@ -15,8 +15,7 @@ import {
   Search,
   Share,
   Star,
-  Trash2
-} from 'lucide-react'
+  Trash2, StickyNote } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import type { ExportScope, Folder, Host, Settings, ShellProfile } from '@shared/types'
 import { buildTree, countHosts, pathTo, ROOT, type Tree } from '../tree'
@@ -135,7 +134,7 @@ export function Sidebar(p: Props) {
     for (const h of hosts) {
       const hit =
         (h.folderId && inMatched.has(h.folderId)) ||
-        [h.name, h.host, h.username, ...(h.tags ?? [])].some((v) => v?.toLowerCase().includes(needle))
+        [h.name, h.host, h.username, h.notes, ...(h.tags ?? [])].some((v) => v?.toLowerCase().includes(needle))
       if (!hit) continue
       hostIds.add(h.id)
       pathTo(tree.byId, h.folderId).forEach((f) => folderIds.add(f.id))
@@ -237,7 +236,7 @@ export function Sidebar(p: Props) {
           e.preventDefault()
           setMenu({ x: e.clientX, y: e.clientY, items: hostMenu(h) })
         }}
-        title={`${h.name}\n${sub}\nDouble-click to connect`}
+        title={`${h.name}\n${sub}${h.notes ? '\n\n' + h.notes.slice(0, 400) : ''}\n\nDouble-click to connect`}
       >
         {compact ? (
           <span className="dot" style={{ background: c }} />
@@ -250,6 +249,7 @@ export function Sidebar(p: Props) {
           <span className="row-name" title={h.name}>
             {h.name}
             {h.favorite && <Star size={10} className="fav" />}
+            {h.notes && <StickyNote size={10} className="card-note" />}
           </span>
           {!compact && <span className="row-sub">{sub}</span>}
         </div>

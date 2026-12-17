@@ -7,15 +7,26 @@ export interface ConfirmOptions {
   choices?: { value: string; label: string; hint?: string; danger?: boolean }[]
   confirmLabel?: string
   danger?: boolean
+  /** A text box; its value comes back as `text`. OK stays off while it is empty. */
+  input?: { label: string; value?: string; placeholder?: string }
 }
-export type ConfirmResult = { ok: boolean; choice?: string }
+export type ConfirmResult = { ok: boolean; choice?: string; text?: string }
 
 /** A styled confirmation dialog. Escape or clicking outside cancels; Enter confirms. */
 export function ConfirmDialog({ opts, onDone }: { opts: ConfirmOptions; onDone: (r: ConfirmResult) => void }) {
   const [choice, setChoice] = useState(opts.choices?.[0]?.value)
   const danger = opts.danger || opts.choices?.find((c) => c.value === choice)?.danger
+  const [text, setText] = useState(opts.input?.value ?? '')
   const btn = useRef<HTMLButtonElement>(null)
-  useEffect(() => btn.current?.focus(), [])
+  const field = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (field.current) {
+      field.current.focus()
+      field.current.select()
+    } else btn.current?.focus()
+  }, [])
+  const blocked = !!opts.input && !text.trim()
+  const done = () => !blocked && onDone({ ok: true, choice, text: opts.input ? text.trim() : undefined })
   return (
     <div className="modal-backdrop" onMouseDown={() => onDone({ ok: false })}>
       <div
@@ -28,6 +39,12 @@ export function ConfirmDialog({ opts, onDone }: { opts: ConfirmOptions; onDone: 
       >
         <h2>{opts.title}</h2>
         {opts.body && <div className="confirm-body">{opts.body}</div>}
+        {opts.input && (
+          <label className="confirm-input">
+            {opts.input.label}
+            <input ref={field} value={text} placeholder={opts.input.placeholder} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && done()} />
+          </label>
+        )}
         {opts.choices && (
           <div className="choices">
             {opts.choices.map((c) => (
@@ -46,7 +63,7 @@ export function ConfirmDialog({ opts, onDone }: { opts: ConfirmOptions; onDone: 
           <button className="btn" onClick={() => onDone({ ok: false })}>
             Cancel
           </button>
-          <button ref={btn} className={'btn ' + (danger ? 'destructive' : 'primary')} onClick={() => onDone({ ok: true, choice })}>
+          <button ref={btn} disabled={blocked} className={'btn ' + (danger ? 'destructive' : 'primary')} onClick={done}>
             {opts.confirmLabel ?? 'OK'}
           </button>
         </div>
@@ -63,8 +80,17 @@ export interface MenuItem {
   run: () => void
 }
 
+/** A row of color dots in a menu; picking the current color again clears it. */
+export interface MenuSwatches {
+  swatches: string[]
+  label: string
+  current?: string
+  pick: (color: string | undefined) => void
+}
+export type MenuRow = MenuItem | MenuSwatches | null
+
 /** A right-click menu at screen coordinates. `null` items draw a separator. */
-export function ContextMenu({ x, y, items, onClose }: { x: number; y: number; items: (MenuItem | null)[]; onClose: () => void }) {
+export function ContextMenu({ x, y, items, onClose }: { x: number; y: number; items: MenuRow[]; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState({ x, y })
   useEffect(() => {
@@ -84,7 +110,23 @@ export function ContextMenu({ x, y, items, onClose }: { x: number; y: number; it
   return (
     <div ref={ref} className="ctxmenu" style={{ left: pos.x, top: pos.y }} onMouseDown={(e) => e.stopPropagation()}>
       {items.map((it, i) =>
-        it ? (
+        it && 'swatches' in it ? (
+          <div key={i} className="ctx-swatches" role="group" aria-label={it.label}>
+            <span className="ctx-swatch-label">{it.label}</span>
+            {it.swatches.map((c) => (
+              <button
+                key={c}
+                className={'swatch' + (it.current === c ? ' on' : '')}
+                style={{ background: c }}
+                title={it.current === c ? 'Clear the color' : c}
+                onClick={() => {
+                  onClose()
+                  it.pick(it.current === c ? undefined : c)
+                }}
+              />
+            ))}
+          </div>
+        ) : it ? (
           <button
             key={i}
             disabled={it.disabled}
