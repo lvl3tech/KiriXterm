@@ -1,0 +1,64 @@
+import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
+import type { KiriApi } from '@shared/types'
+
+function on<A extends unknown[]>(channel: string, cb: (...args: A) => void) {
+  const fn = (_e: IpcRendererEvent, ...args: unknown[]) => cb(...(args as A))
+  ipcRenderer.on(channel, fn)
+  return () => ipcRenderer.removeListener(channel, fn)
+}
+
+const api: KiriApi = {
+  hosts: {
+    list: () => ipcRenderer.invoke('hosts:list'),
+    save: (h, pw) => ipcRenderer.invoke('hosts:save', h, pw),
+    remove: (id) => ipcRenderer.invoke('hosts:remove', id)
+  },
+  import: {
+    detect: () => ipcRenderer.invoke('import:detect'),
+    run: (src, file) => ipcRenderer.invoke('import:run', src, file),
+    pickFile: () => ipcRenderer.invoke('import:pickFile'),
+    commit: (hosts) => ipcRenderer.invoke('import:commit', hosts)
+  },
+  session: {
+    open: (id, c, r) => ipcRenderer.invoke('session:open', id, c, r),
+    openLocal: (id, c, r) => ipcRenderer.invoke('session:openLocal', id, c, r),
+    write: (id, d) => ipcRenderer.send('session:write', id, d),
+    resize: (id, c, r) => ipcRenderer.send('session:resize', id, c, r),
+    close: (id) => ipcRenderer.send('session:close', id),
+    onData: (cb) => on('session:data', cb),
+    onStatus: (cb) => on('session:status', cb),
+    onPrompt: (cb) => on('session:prompt', cb),
+    answerPrompt: (id, t) => ipcRenderer.send('session:answer', id, t)
+  },
+  sftp: {
+    list: (id, dir) => ipcRenderer.invoke('sftp:list', id, dir),
+    mkdir: (id, path) => ipcRenderer.invoke('sftp:mkdir', id, path),
+    download: (id, path) => ipcRenderer.invoke('sftp:download', id, path),
+    upload: (id, dir, paths) => ipcRenderer.invoke('sftp:upload', id, dir, paths),
+    pathForFile: (f) => webUtils.getPathForFile(f)
+  },
+  shells: { list: () => ipcRenderer.invoke('shells:list') },
+  settings: {
+    get: () => ipcRenderer.invoke('settings:get'),
+    set: (s) => ipcRenderer.invoke('settings:set', s)
+  },
+  ai: {
+    providers: () => ipcRenderer.invoke('ai:providers'),
+    saveProvider: (p, k) => ipcRenderer.invoke('ai:saveProvider', p, k),
+    removeProvider: (id) => ipcRenderer.invoke('ai:removeProvider', id),
+    chat: (pid, msgs) => ipcRenderer.invoke('ai:chat', pid, msgs),
+    cancel: (id) => ipcRenderer.send('ai:cancel', id),
+    onChunk: (cb) => on('ai:chunk', cb),
+    onDone: (cb) => on('ai:done', cb),
+    onError: (cb) => on('ai:error', cb),
+    openAgent: (id, c, r) => ipcRenderer.invoke('ai:openAgent', id, c, r)
+  },
+  window: {
+    minimize: () => ipcRenderer.send('window:minimize'),
+    maximize: () => ipcRenderer.send('window:maximize'),
+    close: () => ipcRenderer.send('window:close'),
+    platform: process.platform
+  }
+}
+
+contextBridge.exposeInMainWorld('kiri', api)
