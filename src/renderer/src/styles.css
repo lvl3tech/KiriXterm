@@ -414,3 +414,38 @@ body.resizing-x .xterm, body.resizing-y .xterm { pointer-events: none; }
 .options-editor > .hint { display: block; margin-bottom: 8px; }
 .grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .grid2 > label > select, .grid2 > label > input, .grid3 > label > select { width: 100%; min-width: 0; }
+
+/* Send to many */
+.broadcast { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--line); background: var(--chrome); }
+.broadcast.mirror { box-shadow: inset 0 2px 0 var(--bad); }
+.broadcast-head { display: flex; align-items: center; gap: 10px; }
+.broadcast-targets { display: flex; flex-wrap: wrap; gap: 6px; max-height: 64px; overflow-y: auto; }
+.chip.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--input)); }
+.broadcast-compose { display: flex; flex-direction: column; gap: 6px; }
+.broadcast-compose textarea { resize: vertical; min-height: 56px; height: 72px; font-family: var(--mono, Consolas, monospace); font-size: 12.5px; }
+.broadcast-actions { display: flex; align-items: center; gap: 12px; justify-content: flex-end; }
+.broadcast-actions .check { margin-right: auto; font-size: 12px; }
+.mirror-note { display: flex; align-items: center; gap: 12px; padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, var(--bad) 14%, transparent); color: var(--text); font-size: 12.5px; }
+.mirror-note .btn { margin-left: auto; }
+.terminal-wrap.mirroring { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--bad) 70%, transparent); }
+.tab.mirroring .status { box-shadow: 0 0 0 2px color-mix(in srgb, var(--bad) 60%, transparent); }
+
+/* Button bar */
+.button-bar { flex: none; display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-top: 1px solid var(--line); background: var(--chrome); overflow-x: auto; }
+.cmd-btn { flex: none; height: 26px; padding: 0 12px; border-radius: 7px; border: 1px solid var(--line-2); background: var(--input); font-size: 12px; color: var(--text); white-space: nowrap; }
+.cmd-btn:hover { border-color: var(--accent); }
+textarea.mono { font-family: var(--mono, Consolas, monospace); font-size: 12.5px; resize: vertical; }
+
+/* Keyboard shortcuts */
+.keys { display: flex; flex-direction: column; }
+.key-row { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+.key-row .grow { flex: 1; }
+.key-btn { min-width: 130px; height: 28px; padding: 0 10px; border-radius: 7px; border: 1px solid var(--line-2); background: var(--input); font-family: var(--mono, Consolas, monospace); font-size: 12px; color: var(--text); }
+.key-btn.rec { border-color: var(--accent); color: var(--accent); }
+.key-row .bad { color: var(--bad); font-size: 11.5px; }
+.keys-group { margin: 16px 0 4px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+/* Status bar: keep the breadcrumb readable; drop button words before squeezing it. */
+.content { container-type: inline-size; }
+.statusbar button { flex: none; }
+.statusbar .crumbs { min-width: 40px; overflow: hidden; text-overflow: ellipsis; }
+@container (max-width: 1100px) { .statusbar button .lbl { display: none; } }

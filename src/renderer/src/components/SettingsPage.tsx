@@ -1,16 +1,18 @@
-import { Bot, FolderTree, Info, KeyRound, Monitor, Palette, Plus, RotateCcw, Search, Server, Trash2, X } from 'lucide-react'
+import { Bot, FolderTree, Keyboard, Info, KeyRound, Monitor, Palette, Plus, RotateCcw, Search, Server, Trash2, X } from 'lucide-react'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { CLI_AGENTS, type AiProvider } from '@shared/ai'
 import type { Credential, Settings, ShellProfile, TrashEntry } from '@shared/types'
+import { ACTIONS, bindingOf, comboOf, conflicts, RESERVED } from '@shared/keys'
 import { AiProviders } from './AiProviders'
 import { errText } from './ui'
 
-export type SettingsSection = 'appearance' | 'hosts' | 'terminal' | 'connections' | 'credentials' | 'ai' | 'trash' | 'about'
+export type SettingsSection = 'appearance' | 'hosts' | 'terminal' | 'shortcuts' | 'connections' | 'credentials' | 'ai' | 'trash' | 'about'
 
 const SECTIONS: { id: SettingsSection; label: string; icon: ReactNode }[] = [
   { id: 'appearance', label: 'Appearance', icon: <Palette size={15} /> },
   { id: 'hosts', label: 'Hosts & folders', icon: <FolderTree size={15} /> },
   { id: 'terminal', label: 'Terminal', icon: <Monitor size={15} /> },
+  { id: 'shortcuts', label: 'Keyboard shortcuts', icon: <Keyboard size={15} /> },
   { id: 'connections', label: 'Connections', icon: <Server size={15} /> },
   { id: 'credentials', label: 'Credentials', icon: <KeyRound size={15} /> },
   { id: 'ai', label: 'AI & Integrations', icon: <Bot size={15} /> },
@@ -36,6 +38,8 @@ interface Props {
   trashVersion: number
   onRestored: () => void
   onClose: () => void
+  /** Tells the app to ignore its shortcuts while a new one is being recorded. */
+  onRecordingShortcut?: (on: boolean) => void
 }
 
 interface Row {
@@ -126,6 +130,14 @@ export function SettingsPage(p: Props) {
     { section: 'terminal', label: 'Line height', control: num('lineHeight', 1, 2, 0.05) },
     { section: 'terminal', label: 'Cursor', control: seg('cursorStyle', [['bar', 'Bar'], ['block', 'Block'], ['underline', 'Underline']]) },
     { section: 'terminal', label: 'Blinking cursor', control: toggle('cursorBlink') },
+    {
+      section: 'terminal',
+      label: 'Line delay when pasting',
+      hint: 'Pause between lines when you paste, use a button or Send to many. Slow console ports and older switches drop input without it; 50 to 200 ms is typical. Hosts and folders can set their own.',
+      keywords: 'paste pacing slow serial console delay throttle',
+      control: num('pasteLineDelayMs', 0, 5000, 10, 'ms')
+    },
+    { section: 'terminal', label: 'Show the button bar', hint: 'Buttons that type saved commands. Add them with + on the bar.', keywords: 'buttons macros commands snippets', control: toggle('showButtonBar') },
     { section: 'terminal', label: 'Scrollback', hint: 'Lines kept per tab.', keywords: 'history buffer', control: num('scrollback', 1000, 200000, 1000, 'lines') },
     { section: 'terminal', label: 'Copy on select', keywords: 'clipboard', control: toggle('copyOnSelect') },
     { section: 'terminal', label: 'Right-click pastes', hint: 'Like PuTTY and MobaXterm. With a selection, right-click copies it instead.', keywords: 'clipboard mouse', control: toggle('rightClickPaste') },
@@ -230,6 +242,7 @@ export function SettingsPage(p: Props) {
             {p.section === 'credentials' && <Credentials credentials={p.credentials} onChanged={p.onCredentialsChanged} onDelete={p.onDeleteCredential} />}
             {p.section === 'ai' && <AgentTabs settings={s} onChange={set} />}
             {p.section === 'ai' && <AiProviders providers={p.providers} onChange={p.onProvidersChanged} onRemove={p.onRemoveProvider} />}
+            {p.section === 'shortcuts' && !needle && <Shortcuts settings={s} onChange={set} onRecording={p.onRecordingShortcut} />}
             {p.section === 'trash' && <Trash version={p.trashVersion} onRestored={p.onRestored} />}
             {p.section === 'about' && <About />}
           </>
@@ -525,6 +538,81 @@ function AgentTabs({ settings, onChange }: { settings: Settings; onChange: (p: P
           <Plus size={13} /> Add agent
         </button>
       </form>
+    </div>
+  )
+}
+
+/** Every changeable shortcut, recorded by pressing the new keys. */
+function Shortcuts({ settings, onChange, onRecording }: { settings: Settings; onChange: (p: Partial<Settings>) => void; onRecording?: (on: boolean) => void }) {
+  const [rec, setRec] = useState<string>()
+  const clash = conflicts(settings.shortcuts)
+  const setKey = (id: string, combo: string | undefined) => {
+    const next = { ...settings.shortcuts }
+    const def = ACTIONS.find((a) => a.id === id)?.def
+    if (combo === undefined || combo === def) delete next[id]
+    else next[id] = combo
+    onChange({ shortcuts: next })
+  }
+  useEffect(() => {
+    if (!rec) return
+    onRecording?.(true)
+    const onKey = (e: KeyboardEvent) => {
+      e.preventDefault()
+      e.stopPropagation()
+      if (e.key === 'Escape') return setRec(undefined)
+      if (e.key === 'Backspace' && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+        setKey(rec, '')
+        return setRec(undefined)
+      }
+      const c = comboOf(e)
+      if (!c) return
+      setKey(rec, c)
+      setRec(undefined)
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => {
+      window.removeEventListener('keydown', onKey, true)
+      onRecording?.(false)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rec])
+
+  const groups = [...new Set(ACTIONS.map((a) => a.group))]
+  return (
+    <div className="keys">
+      <p className="hint">
+        Click a shortcut and press the new keys. Esc cancels, Backspace turns the shortcut off. Ctrl+1 to Ctrl+9 always jump to a tab.
+      </p>
+      {groups.map((g) => (
+        <div key={g}>
+          <h3 className="keys-group">{g}</h3>
+          {ACTIONS.filter((a) => a.group === g).map((a) => {
+            const combo = bindingOf(settings.shortcuts, a.id)
+            const others = combo ? clash.get(combo)?.filter((x) => x !== a.id) : undefined
+            const changed = settings.shortcuts[a.id] !== undefined
+            return (
+              <div key={a.id} className="key-row">
+                <span className="grow">
+                  {a.label}
+                  {others?.length ? <div className="bad">Also used by {others.map((x) => ACTIONS.find((y) => y.id === x)?.label).join(', ')}</div> : null}
+                  {combo && RESERVED.has(combo) ? <div className="bad">The terminal needs this key; programs in the terminal won't get it.</div> : null}
+                </span>
+                <button className={'key-btn' + (rec === a.id ? ' rec' : '')} onClick={() => setRec(rec === a.id ? undefined : a.id)}>
+                  {rec === a.id ? 'Press keys…' : combo || 'None'}
+                </button>
+                <button className="icon-btn" title={`Reset to ${a.def || 'none'}`} disabled={!changed} onClick={() => setKey(a.id, undefined)}>
+                  <RotateCcw size={13} />
+                </button>
+              </div>
+            )
+          })}
+        </div>
+      ))}
+      <div className="modal-actions">
+        <button className="btn" disabled={!Object.keys(settings.shortcuts).length} onClick={() => onChange({ shortcuts: {} })}>
+          Reset all shortcuts
+        </button>
+      </div>
     </div>
   )
 }

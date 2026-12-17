@@ -328,7 +328,8 @@ const OPTION_KEYS: (keyof HostOptions)[] = [
   'fontSize',
   'lineHeight',
   'cursorStyle',
-  'scrollback'
+  'scrollback',
+  'pasteLineDelayMs'
 ]
 
 /**

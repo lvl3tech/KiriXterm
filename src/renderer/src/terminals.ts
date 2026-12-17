@@ -38,3 +38,12 @@ export function insertIntoTerminal(tabId: string | undefined, text: string) {
   t.term.focus()
   return true
 }
+
+/**
+ * Send to many. targets are tab ids. While mirror is on, every key typed in one of those tabs
+ * also goes to the others.
+ */
+export const broadcast = {
+  mirror: false,
+  targets: new Set<string>()
+}

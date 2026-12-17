@@ -139,3 +139,28 @@ describe('AI helpers', () => {
     expect(e.message).toMatch(/didn't accept the API key/)
   })
 })
+
+import { actionFor, bindingOf, comboOf, conflicts } from '../src/shared/keys'
+describe('shortcuts', () => {
+  const ev = (key: string, code: string, m: { ctrl?: boolean; shift?: boolean; alt?: boolean } = {}) => ({
+    key,
+    code,
+    ctrlKey: !!m.ctrl,
+    shiftKey: !!m.shift,
+    altKey: !!m.alt,
+    metaKey: false
+  })
+  it('names key presses by the physical key', () => {
+    expect(comboOf(ev('K', 'KeyK', { ctrl: true, shift: true }))).toBe('Ctrl+Shift+K')
+    expect(comboOf(ev('!', 'Digit1', { ctrl: true, shift: true }))).toBe('Ctrl+Shift+1')
+    expect(comboOf(ev(',', 'Comma', { ctrl: true }))).toBe('Ctrl+,')
+    expect(comboOf(ev('Shift', 'ShiftLeft', { shift: true }))).toBeUndefined()
+  })
+  it('uses overrides, can turn a shortcut off, and finds clashes', () => {
+    expect(actionFor({}, ev('m', 'KeyM', { ctrl: true, shift: true }))).toBe('broadcast')
+    expect(actionFor({ broadcast: '' }, ev('m', 'KeyM', { ctrl: true, shift: true }))).toBeUndefined()
+    expect(actionFor({ broadcast: 'Alt+B' }, ev('b', 'KeyB', { alt: true }))).toBe('broadcast')
+    expect(bindingOf({ split: 'Ctrl+K' }, 'split')).toBe('Ctrl+K')
+    expect(conflicts({ split: 'Ctrl+K' }).get('Ctrl+K')).toEqual(['palette', 'split'])
+  })
+})

@@ -56,6 +56,13 @@ Windows window buttons (with Snap Layouts). It also imports your saved sessions 
 - **Status bar** with connection count, the focused session's address and terminal size, and Split / SFTP / AI toggles.
 - **Quick connect** palette (`Ctrl+K`, searches folder names too), new local tab (`Ctrl+Shift+T`), close tab (`Ctrl+Shift+W`
   or middle-click), next tab (`Ctrl+Tab`), jump to tab (`Ctrl+1`…`Ctrl+9`), a list of all tabs, and mouse-wheel tab scrolling.
+- **Send to many** (`Ctrl+Shift+M`): pick tabs, type commands once and send them to all of them. Compose-then-send is the
+  default; a **Live mirror** switch sends every key to all picked tabs, asks first, and frames mirrored tabs in red.
+- **Button bar** (`Ctrl+Shift+U`): buttons that type saved commands into the active tab or every picked tab. `{wait 2}` on
+  its own line pauses. Right-click a button to edit or delete it; drag to reorder.
+- **Paste pacing**: a line delay for pastes, buttons and Send to many (Settings › Terminal, or per host or folder), for
+  slow console ports that drop input.
+- **Keyboard shortcuts** can be changed in Settings › Keyboard shortcuts, with clash warnings.
 - **Resizable layout**: drag the edges of the sidebar, AI panel, split panes and SFTP panel. Sizes are remembered;
   double-click an edge to reset it.
 - **Tabs in their own window**: drag a tab out of the window, or right-click it › Move to new window. The connection stays

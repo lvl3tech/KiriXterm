@@ -1,7 +1,7 @@
-import { AppWindow, Bot, ChevronDown, ChevronRight, Columns2, FolderTree, KeyRound, Moon, PanelLeft, Plus, Search, Settings as SettingsIcon, Sun, X, Zap } from 'lucide-react'
+import { AppWindow, Bot, MousePointerClick, Radio, ChevronDown, ChevronRight, Columns2, FolderTree, KeyRound, Moon, PanelLeft, Plus, Search, Settings as SettingsIcon, Sun, X, Zap } from 'lucide-react'
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { AiProvider } from '@shared/ai'
-import { DEFAULT_SERIAL, DEFAULT_SETTINGS, type Credential, type Folder, type Host, type SessionStatus, type Settings, type ShellProfile, type TrashEntry } from '@shared/types'
+import { DEFAULT_SERIAL, DEFAULT_SETTINGS, type Credential, type Folder, type Host, type CommandButton, type SessionStatus, type Settings, type ShellProfile, type TrashEntry } from '@shared/types'
 import { AiPanel } from './components/AiPanel'
 import { CommandPalette } from './components/CommandPalette'
 import { FolderEditor, HostEditor } from './components/HostEditor'
@@ -12,6 +12,10 @@ import { SftpPanel } from './components/SftpPanel'
 import { Sidebar } from './components/Sidebar'
 import { TerminalView, type TabSpec } from './components/TerminalView'
 import { ConfirmDialog, ContextMenu, errText, Resizer, type ConfirmOptions, type ConfirmResult, type MenuItem } from './components/ui'
+import { actionFor, bindingOf } from '@shared/keys'
+import { BroadcastBar } from './components/BroadcastBar'
+import { ButtonBar } from './components/ButtonBar'
+import { sendLines, sendToTabs } from './send'
 import { handedOff, terminals } from './terminals'
 import { pathTo } from './tree'
 
@@ -60,6 +64,11 @@ export function App() {
   const [confirmState, setConfirmState] = useState<{ opts: ConfirmOptions; resolve: (r: ConfirmResult) => void }>()
   const [tabMenu, setTabMenu] = useState<{ x: number; y: number; items: (MenuItem | null)[] }>()
   const [reveal, setReveal] = useState<{ id: string; n: number }>()
+  const [broadcastOpen, setBroadcastOpen] = useState(false)
+  const [targets, setTargets] = useState<Set<string>>(new Set())
+  const [mirror, setMirror] = useState(false)
+  /** Set while Settings records a new shortcut, so the app doesn't act on the keys. */
+  const recordingShortcut = useRef(false)
   const tabstrip = useRef<HTMLDivElement>(null)
   const dark = useDark(settings.theme)
 
@@ -273,6 +282,66 @@ export function App() {
       ]
     })
 
+  // Send to many: opens with every connected tab picked. The live mirror asks first.
+  const toggleBroadcast = () => {
+    if (broadcastOpen) {
+      setBroadcastOpen(false)
+      setMirror(false)
+      return
+    }
+    setTargets(new Set(tabs.filter((t) => (t.kind === 'host' || t.kind === 'local') && status[t.id] === 'connected').map((t) => t.id)))
+    setBroadcastOpen(true)
+  }
+  const setMirrorAsk = async (on: boolean) => {
+    if (!on) return setMirror(false)
+    const n = tabs.filter((t) => targets.has(t.id)).length
+    const r = await ask({
+      title: `Mirror your typing to ${n} tab${n === 1 ? '' : 's'}?`,
+      body: (
+        <p>
+          Every key you type in one of the picked tabs is sent to all of them as you type it, including Ctrl+C, Enter and passwords. A red frame shows which
+          tabs are mirrored. Compose mode is safer for most changes.
+        </p>
+      ),
+      confirmLabel: 'Start mirroring',
+      danger: true
+    })
+    if (r.ok) setMirror(true)
+  }
+  // Closed tabs drop out of Send to many.
+  useEffect(() => {
+    setTargets((t) => {
+      const keep = new Set([...t].filter((id) => tabs.some((x) => x.id === id)))
+      return keep.size === t.size ? t : keep
+    })
+  }, [tabs])
+  const runButton = async (b: CommandButton) => {
+    const lineDelayMs = settings.pasteLineDelayMs
+    if (b.target === 'many') {
+      const live = [...targets].filter((id) => status[id] === 'connected')
+      if (!live.length) {
+        flash('Pick the tabs in Send to many first.')
+        if (!broadcastOpen) toggleBroadcast()
+        return
+      }
+      const n = await sendToTabs(live, b.text, { enter: b.enter, lineDelayMs })
+      flash(`“${b.label}” sent to ${n} tab${n === 1 ? '' : 's'}.`)
+      return
+    }
+    const id = focused ?? active
+    const sid = id ? terminals.get(id)?.sessionId : undefined
+    if (!sid || !id) return flash('Open a connected tab first.')
+    // A host's own line delay (or its folder's) wins over the global one.
+    const t = tabs.find((x) => x.id === id)
+    const delay = t?.kind === 'host' ? (await k.hosts.effective(t.target).catch(() => undefined))?.pasteLineDelayMs ?? lineDelayMs : lineDelayMs
+    await sendLines(sid, b.text, { enter: b.enter, lineDelayMs: delay })
+    terminals.get(id)?.term.focus()
+  }
+  const sc = (id: string) => {
+    const c = bindingOf(settings.shortcuts, id)
+    return c ? ` (${c})` : ''
+  }
+
   /** Opens a second pane: a fresh connection to the same host, or the same kind of shell. */
   const splitRight = () => {
     if (split) {
@@ -358,46 +427,52 @@ export function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const key = e.key.toLowerCase()
-      if (confirmState) return
-      if (e.ctrlKey && !e.shiftKey && key === 'k') {
+      if (confirmState || recordingShortcut.current) return
+      // Ctrl+1..8 go to that tab, Ctrl+9 to the last one. These are fixed.
+      if (e.ctrlKey && !e.shiftKey && !e.altKey && /^Digit[1-9]$/.test(e.code) && tabs.length) {
         e.preventDefault()
-        setPalette(true)
-      } else if (e.ctrlKey && !e.shiftKey && e.key === ',') {
-        e.preventDefault()
-        setSettingsOpen((v) => (v ? undefined : settingsSection))
-      } else if (e.ctrlKey && e.shiftKey && key === 't') {
-        e.preventDefault()
-        if (defaultShell) openShell(defaultShell)
-      } else if (e.ctrlKey && e.shiftKey && key === 'w') {
-        e.preventDefault()
-        const id = focused ?? active
-        if (id) closeTab(id)
-      } else if (e.ctrlKey && e.shiftKey && key === 'd') {
-        e.preventDefault()
-        splitRight()
-      } else if (e.ctrlKey && e.shiftKey && key === 'a') {
-        e.preventDefault()
-        setAi((v) => !v)
-      } else if (e.ctrlKey && e.shiftKey && key === 'f') {
-        e.preventDefault()
-        setSftp((v) => !v)
-      } else if (e.ctrlKey && !e.shiftKey && !e.altKey && /^[1-9]$/.test(e.key) && tabs.length) {
-        // Ctrl+1..8 go to that tab, Ctrl+9 to the last one.
-        e.preventDefault()
-        const n = Number(e.key)
+        const n = Number(e.code.slice(5))
         const t = n === 9 ? tabs[tabs.length - 1] : tabs[n - 1]
         if (t) selectTab(t.id)
-      } else if (e.ctrlKey && e.key === 'Tab' && tabs.length) {
-        e.preventDefault()
-        const i = tabs.findIndex((t) => t.id === (focused ?? active))
-        selectTab(tabs[(i + (e.shiftKey ? -1 : 1) + tabs.length) % tabs.length].id)
+        return
       }
+      const action = actionFor(settings.shortcuts, e)
+      if (!action) return
+      const run: Record<string, () => void> = {
+        palette: () => setPalette(true),
+        settings: () => setSettingsOpen((v) => (v ? undefined : settingsSection)),
+        newShell: () => defaultShell && openShell(defaultShell),
+        closeTab: () => {
+          const id = focused ?? active
+          if (id) closeTab(id)
+        },
+        split: splitRight,
+        ai: () => setAi((v) => !v),
+        sftp: () => setSftp((v) => !v),
+        broadcast: () => toggleBroadcast(),
+        buttonBar: () => updateSettings({ showButtonBar: !settings.showButtonBar }),
+        detachTab: () => {
+          const id = focused ?? active
+          if (id) detachTab(id)
+        },
+        nextTab: () => cycleTab(1),
+        prevTab: () => cycleTab(-1)
+      }
+      const fn = run[action]
+      if (!fn) return // terminal actions (enable, break) are handled by the terminal itself
+      e.preventDefault()
+      e.stopPropagation()
+      fn()
+    }
+    const cycleTab = (step: number) => {
+      if (!tabs.length) return
+      const i = tabs.findIndex((t) => t.id === (focused ?? active))
+      selectTab(tabs[(i + step + tabs.length) % tabs.length].id)
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tabs, active, split, focused, shells, defaultShell, confirmState, settingsSection, status, settings.confirmCloseConnected])
+  }, [tabs, active, split, focused, shells, defaultShell, confirmState, settingsSection, status, settings, broadcastOpen])
 
   // Which hosts have a live tab, for the sidebar status pills.
   const live = useMemo(() => {
@@ -532,7 +607,7 @@ export function App() {
               <div
                 key={t.id}
                 data-tab={t.id}
-                className={'tab' + (panes.includes(t.id) ? ' visible' : '') + (t.id === focusedTab?.id ? ' active' : '')}
+                className={'tab' + (panes.includes(t.id) ? ' visible' : '') + (t.id === focusedTab?.id ? ' active' : '') + (mirror && broadcastOpen && targets.has(t.id) ? ' mirroring' : '')}
                 onMouseDown={(e) => {
                   if (e.button === 1) {
                     e.preventDefault()
@@ -647,6 +722,7 @@ export function App() {
                 onStatus={(id, s) => setStatus((m) => ({ ...m, [id]: s }))}
                 onFocus={setFocused}
                 onSize={(id, c, r) => setSizes((m) => (m[id] === `${c}×${r}` ? m : { ...m, [id]: `${c}×${r}` }))}
+                mirroring={mirror && broadcastOpen && targets.has(t.id)}
                 header={
                   split ? (
                     <div className="pane-head">
@@ -679,6 +755,26 @@ export function App() {
           />
         )}
 
+        {settings.showButtonBar && (
+          <ButtonBar
+            buttons={settings.buttons}
+            onRun={runButton}
+            onChange={(buttons) => updateSettings({ buttons })}
+            onClose={() => updateSettings({ showButtonBar: false })}
+          />
+        )}
+        {broadcastOpen && (
+          <BroadcastBar
+            tabs={tabs}
+            status={status}
+            lineDelayMs={settings.pasteLineDelayMs}
+            targets={targets}
+            onTargets={setTargets}
+            mirror={mirror}
+            onMirror={setMirrorAsk}
+            onClose={() => (setBroadcastOpen(false), setMirror(false))}
+          />
+        )}
         {settings.showStatusBar && (
           <footer className="statusbar">
             <span>
@@ -710,24 +806,30 @@ export function App() {
             )}
             {focusedHost && focusedTab && ['ssh', 'telnet', 'serial'].includes(focusedHost.protocol) && status[focusedTab.id] === 'connected' && (
               <button onClick={() => terminals.get(focusedTab.id)?.sendEnable?.()} title="Type the enable password (Ctrl+Shift+E)">
-                <KeyRound size={13} /> Enable
+                <KeyRound size={13} /> <span className="lbl">Enable</span>
               </button>
             )}
             {focusedHost?.protocol === 'serial' && focusedTab && status[focusedTab.id] === 'connected' && (
               <button onClick={() => terminals.get(focusedTab.id)?.sendBreak?.()} title="Send a break, for ROMMON or the boot menu (Ctrl+Shift+B)">
-                <Zap size={13} /> Break
+                <Zap size={13} /> <span className="lbl">Break</span>
               </button>
             )}
             {focusedTab && sizes[focusedTab.id] && <span>{sizes[focusedTab.id]}</span>}
             <span className="spacer" />
-            <button className={split ? 'on' : ''} disabled={!active} onClick={splitRight} title="Split right (Ctrl+Shift+D)">
+            <button className={broadcastOpen ? 'on' : ''} onClick={toggleBroadcast} title={'Send to many' + sc('broadcast')}>
+              <Radio size={13} /> <span className="lbl">Send to many</span>
+            </button>
+            <button className={settings.showButtonBar ? 'on' : ''} onClick={() => updateSettings({ showButtonBar: !settings.showButtonBar })} title={'Button bar' + sc('buttonBar')}>
+              <MousePointerClick size={13} /> <span className="lbl">Buttons</span>
+            </button>
+            <button className={split ? 'on' : ''} disabled={!active} onClick={splitRight} title={'Split right' + sc('split')}>
               <Columns2 size={13} /> Split
             </button>
             <button className={sftp ? 'on' : ''} onClick={() => setSftp((v) => !v)} title="File browser (Ctrl+Shift+F)">
-              <FolderTree size={13} /> SFTP
+              <FolderTree size={13} /> <span className="lbl">SFTP</span>
             </button>
             <button className={ai ? 'on' : ''} onClick={() => setAi((v) => !v)} title="AI assistant (Ctrl+Shift+A)">
-              <Bot size={13} /> AI
+              <Bot size={13} /> <span className="lbl">AI</span>
             </button>
           </footer>
         )}
@@ -760,6 +862,7 @@ export function App() {
           trashVersion={trashVersion}
           onRestored={reloadAll}
           onClose={() => setSettingsOpen(undefined)}
+          onRecordingShortcut={(on) => (recordingShortcut.current = on)}
         />
       )}
 

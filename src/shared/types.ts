@@ -115,6 +115,8 @@ export interface HostOptions {
   lineHeight?: number
   cursorStyle?: 'block' | 'bar' | 'underline'
   scrollback?: number
+  /** Pause between lines when pasting or sending several lines (ms). Slow console ports drop input without it. */
+  pasteLineDelayMs?: number
 }
 
 /** Keys of HostOptions that change how the terminal looks, applied in the renderer. */
@@ -201,6 +203,13 @@ export interface Settings {
   copyOnSelect: boolean
   rightClickPaste: boolean
   multilinePasteWarning: boolean
+  /** Pause between lines when pasting or sending several lines, in ms (0 sends at once). */
+  pasteLineDelayMs: number
+  /** Show the bar of command buttons under the terminal. */
+  showButtonBar: boolean
+  buttons: CommandButton[]
+  /** Keyboard shortcut overrides by action id; '' turns a shortcut off. */
+  shortcuts: Record<string, string>
   bell: 'none' | 'flash' | 'sound'
   defaultShell: string
   confirmCloseConnected: boolean
@@ -244,6 +253,10 @@ export const DEFAULT_SETTINGS: Settings = {
   copyOnSelect: false,
   rightClickPaste: true,
   multilinePasteWarning: true,
+  pasteLineDelayMs: 0,
+  showButtonBar: false,
+  buttons: [],
+  shortcuts: {},
   bell: 'flash',
   defaultShell: '',
   confirmCloseConnected: true,
@@ -259,6 +272,18 @@ export const DEFAULT_SETTINGS: Settings = {
   aiContextLines: 60,
   agentTabs: ['claude', 'codex'],
   customAgents: []
+}
+
+/** A button on the button bar: sends its lines to the active tab, or to every tab picked in Send to many. */
+export interface CommandButton {
+  id: string
+  label: string
+  /** One command per line. A line that is only {wait N} pauses N seconds. */
+  text: string
+  /** Press Enter after each line. */
+  enter: boolean
+  target: 'active' | 'many'
+  color?: string
 }
 
 /** The API the preload script exposes on window.kiri. */

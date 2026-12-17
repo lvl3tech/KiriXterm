@@ -18,7 +18,7 @@ export function HostOptionsEditor({ value, onChange, showLogin = true }: { value
       <option value="off">Off</option>
     </select>
   )
-  const num = (k: 'keepaliveSec' | 'connectTimeoutSec' | 'fontSize' | 'scrollback', placeholder = 'Inherited') => (
+  const num = (k: 'keepaliveSec' | 'connectTimeoutSec' | 'fontSize' | 'scrollback' | 'pasteLineDelayMs', placeholder = 'Inherited') => (
     <input type="number" value={o[k] ?? ''} placeholder={placeholder} onChange={(e) => set(k, e.target.value === '' ? undefined : Math.max(0, Number(e.target.value)))} />
   )
   const count = Object.keys(o).length
@@ -89,6 +89,10 @@ export function HostOptionsEditor({ value, onChange, showLogin = true }: { value
             <option value="block">Block</option>
             <option value="underline">Underline</option>
           </select>
+        </label>
+        <label title="Pause between lines when pasting or sending several lines. Slow console ports need 50 to 200 ms.">
+          Line delay when pasting (ms)
+          {num('pasteLineDelayMs')}
         </label>
       </div>
     </details>

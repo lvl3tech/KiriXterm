@@ -5,7 +5,9 @@ import { Terminal } from '@xterm/xterm'
 import { KeyRound } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { TERMINAL_OPTION_KEYS, type HostOptions, type SaveOffer, type SessionStatus, type Settings, type TabKind } from '@shared/types'
-import { handedOff, terminals } from '../terminals'
+import { actionFor } from '@shared/keys'
+import { sendLines } from '../send'
+import { broadcast, handedOff, terminals } from '../terminals'
 import { darkTerm, lightTerm } from '../theme'
 import { errText } from './ui'
 
@@ -34,12 +36,17 @@ interface Props {
   onSize?: (tabId: string, cols: number, rows: number) => void
   /** Pane header shown in split view. */
   header?: ReactNode
+  /** Keys typed here are mirrored to other tabs (Send to many, live mirror). */
+  mirroring?: boolean
 }
 
-export function TerminalView({ tab, active, focused, slot, dark, settings, onStatus, onFocus, onSize, header }: Props) {
+export function TerminalView({ tab, active, focused, slot, dark, settings, onStatus, onFocus, onSize, header, mirroring }: Props) {
   const el = useRef<HTMLDivElement>(null)
   const fitRef = useRef<FitAddon>(undefined)
   const termRef = useRef<Terminal>(undefined)
+  /** Line delay for pastes: the host's own (after folder defaults), else the global setting. */
+  const paceRef = useRef<number | undefined>(undefined)
+  const pasteNowRef = useRef<(text: string) => void>(() => {})
   const [banner, setBanner] = useState<{ status: SessionStatus; message?: string }>()
   const [offer, setOffer] = useState<SaveOffer>()
   const [pasteAsk, setPasteAsk] = useState<string>()
@@ -93,6 +100,7 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
           const pick: Partial<HostOptions> = {}
           for (const k of TERMINAL_OPTION_KEYS) if (o[k] !== undefined) (pick as Record<string, unknown>)[k] = o[k]
           setHostLook(pick)
+          paceRef.current = o.pasteLineDelayMs
         })
         .catch(() => {})
 
@@ -136,10 +144,18 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
     )
 
     // Clipboard: copy on select, right-click copy/paste, and a check before pasting several lines.
+    // Several lines go one at a time with a pause when a line delay is set (slow console ports drop input).
+    const pasteNow = (text: string) => {
+      const delay = paceRef.current ?? settingsRef.current.pasteLineDelayMs
+      const multi = /\r?\n./.test(text.replace(/\r?\n$/, ''))
+      if (multi && delay > 0 && sessionId && !prompt) sendLines(sessionId, text, { enter: /\r?\n$/.test(text), lineDelayMs: delay })
+      else term.paste(text)
+    }
+    pasteNowRef.current = pasteNow
     const paste = (text: string) => {
       if (!text) return
       if (settingsRef.current.multilinePasteWarning && !prompt && /\r?\n./.test(text.replace(/\r?\n$/, ''))) setPasteAsk(text)
-      else term.paste(text)
+      else pasteNow(text)
     }
     entry.paste = paste
     const onPaste = (e: ClipboardEvent) => {
@@ -205,6 +221,12 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
         return
       }
       h.session.write(sessionId, d)
+      // Live mirror: the same keys go to the other tabs picked in Send to many.
+      if (broadcast.mirror && broadcast.targets.has(tab.id))
+        for (const other of broadcast.targets) {
+          const sid = other !== tab.id ? terminals.get(other)?.sessionId : undefined
+          if (sid) h.session.write(sid, d)
+        }
     })
 
     const { cols, rows } = term
@@ -261,14 +283,14 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
       term.focus()
     }
     term.attachCustomKeyEventHandler((ev) => {
-      if (ev.type !== 'keydown' || !ev.ctrlKey || !ev.shiftKey || ev.altKey) return true
-      const k = ev.key.toLowerCase()
-      if (k === 'e' && tab.kind === 'host') {
+      if (ev.type !== 'keydown' || tab.kind !== 'host') return true
+      const k = actionFor(settingsRef.current.shortcuts, ev)
+      if (k === 'sendEnable') {
         ev.preventDefault()
         entry.sendEnable?.()
         return false
       }
-      if (k === 'b' && tab.kind === 'host') {
+      if (k === 'sendBreak') {
         ev.preventDefault()
         entry.sendBreak?.()
         return false
@@ -322,7 +344,7 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
 
   return (
     <div
-      className={'terminal-wrap' + (slot !== undefined ? ' in-split' : '') + (focused ? ' focused' : '')}
+      className={'terminal-wrap' + (slot !== undefined ? ' in-split' : '') + (focused ? ' focused' : '') + (mirroring ? ' mirroring' : '')}
       style={{ display: active ? 'flex' : 'none', gridColumn: slot }}
       onMouseDown={() => onFocus?.(tab.id)}
     >
@@ -385,7 +407,7 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
           <button
             className="btn small primary"
             onClick={() => {
-              termRef.current?.paste(pasteAsk)
+              pasteNowRef.current(pasteAsk)
               setPasteAsk(undefined)
               termRef.current?.focus()
             }}
