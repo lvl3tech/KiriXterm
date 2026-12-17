@@ -473,3 +473,18 @@ body.resizing-x .xterm, body.resizing-y .xterm { pointer-events: none; }
 .snippet-body textarea { font-size: 12.5px; color: var(--text); }
 .kbd-btn { min-width: 120px; height: 26px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--line-2); background: var(--hover); font: 12px 'Cascadia Code', Consolas, monospace; }
 .kbd-btn.rec { border-color: var(--accent); color: var(--accent); }
+
+/* Jump hosts and login scripts (host and folder editors) */
+.field { display: flex; flex-direction: column; gap: 6px; }
+.field-label { font-size: 12px; font-weight: 500; }
+.jump-row { display: flex; align-items: center; gap: 6px; padding: 4px 6px; border-radius: 7px; background: var(--hover); }
+.jump-row .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jump-n { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--accent); color: #fff; font-size: 11px; font-weight: 600; flex: none; }
+.jump-add { display: flex; gap: 6px; }
+.jump-add select { flex: 1; min-width: 0; }
+.field textarea { font-family: var(--mono, ui-monospace, Consolas, monospace); font-size: 12px; min-height: 96px; resize: vertical; }
+.bad-text { color: var(--bad); font-size: 11px; }
+.known-list { display: flex; flex-direction: column; gap: 4px; max-height: 320px; overflow: auto; }
+.known-row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 7px; background: var(--hover); font-size: 12px; }
+.known-row .grow { flex: 1; min-width: 0; }
+.known-row code { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }

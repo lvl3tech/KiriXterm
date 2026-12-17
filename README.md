@@ -82,12 +82,20 @@ Windows window buttons (with Snap Layouts). It also imports your saved sessions 
   double-click an edge to reset it.
 - **Tabs in their own window**: drag a tab out of the window, or right-click it › Move to new window. The connection stays
   up, with its scrollback. "Move back" returns it to the main window. Drag tabs along the strip to reorder them.
+- **Jump hosts**: pick saved SSH hosts to go through, in order, per host or per folder. Each hop uses its own saved login.
+  Imported `ProxyJump` lines work too.
+- **Proxy**: SOCKS5 or HTTP CONNECT, in Settings › Connections or per host or folder. A proxy login is asked for, never
+  stored in the address.
+- **Login scripts**: per host or folder, run after connecting. One step per line: `expect`, `send`, `type`, `wait`,
+  `enable` (types the enable password), `#` comments.
+- **Auto-reconnect**: a dropped connection (not a logout) is retried after 3, 5, 10, 20 and 30 seconds. Esc stops it,
+  Enter tries now. Right-click a tab › Reconnect all disconnected.
+- **Known hosts manager** in Settings › Connections: see trusted host keys and forget one after a device is replaced.
 
 ## Not yet
 
-Port forwarding, more than two panes, SFTP rename/delete, jump hosts (imported but not used yet), RDP and VNC connections
-(imported and shown, but can't connect yet), logon
-scripts, keychain, sync, Termius import, auto-update, code signing.
+Port forwarding, more than two panes, SFTP rename/delete, RDP and VNC connections (imported and shown, but can't connect
+yet), keychain, sync, Termius import, auto-update, code signing.
 
 ## Get the installer
 

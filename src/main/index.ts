@@ -10,7 +10,11 @@ import { randomUUID } from 'node:crypto'
 import { cancelChat, startChat } from './ai'
 import { detectLocal, envKeys, listModels } from './aiModels'
 import { detectSources, runImport } from './importers'
-import { listSerialPorts, openLocal, openSerial, openSsh, openTelnet, sendPaced, sessionOps, sftpOps, type SshLogin } from './sessions'
+import { listSerialPorts, openLocal, openSerial, openSsh, openTelnet, sendPaced, sessionOps, sftpOps, type Hop, type SshLogin } from './sessions'
+import { runLoginScript } from './loginScript'
+import { parseProxy } from './proxy'
+import { forgetHostKey, listKnownHosts } from './knownHosts'
+import { parseProxyJump } from './library'
 import { basename as baseName } from 'node:path'
 import { detectShells } from './shells'
 import { store } from './store'
@@ -243,7 +247,7 @@ function registerIpc() {
     return r.canceled ? undefined : r.filePaths[0]
   })
 
-  ipcMain.handle('session:open', (e, hostId: string, cols: number, rows: number) => {
+  ipcMain.handle('session:open', async (e, hostId: string, cols: number, rows: number) => {
     const host = store.getHost(hostId)
     if (!host) throw new Error('Host not found')
     if (host.protocol === 'local')
@@ -260,7 +264,9 @@ function registerIpc() {
         timeoutSec: eff.connectTimeoutSec,
         autoLogin: eff.autoLogin ? { username: login.username || undefined, password: login.password } : undefined
       }
-      return withAutoLog(host, host.protocol === 'telnet' ? openTelnet(e.sender, host, opts, cols, rows) : openSerial(e.sender, host, opts))
+      const sid = await withAutoLog(host, host.protocol === 'telnet' ? openTelnet(e.sender, host, opts, cols, rows) : openSerial(e.sender, host, opts))
+      startLoginScript(sid, host)
+      return sid
     }
     if (host.protocol !== 'ssh') throw new Error(`${host.protocol.toUpperCase()} connections are not supported yet`)
     const login = store.resolveLogin(host)
@@ -269,7 +275,28 @@ function registerIpc() {
       : { kind: 'host', id: host.id, name: host.name }
     store.touchHost(host.id)
     const wc = e.sender
-    return withAutoLog(host, openSsh(
+    // Jump hosts: saved hosts (the host's own list or its folder's), else imported ProxyJump text.
+    const saved = store.jumpsFor(host)
+    const jumps: Hop[] = saved.length
+      ? saved.map((j) => {
+          const jl = store.resolveLogin(j)
+          return {
+            name: j.name,
+            host: j.host!,
+            port: j.port ?? 22,
+            auth: j.auth,
+            legacySsh: store.effectiveOptions(j).legacySsh,
+            login: {
+              username: jl.username || settings.defaultUsername || undefined,
+              password: jl.password,
+              keyPath: jl.keyPath,
+              saveTo: jl.credential ? { kind: 'credential', id: jl.credential.id, name: jl.credential.name } : undefined
+            }
+          }
+        })
+      : parseProxyJump(host.jumpHost).map((j) => ({ name: j.host, host: j.host, port: j.port, login: { username: j.username || login.username } }))
+    const proxy = parseProxy(eff.proxy)
+    const sid = await withAutoLog(host, openSsh(
       wc,
       host,
       { username: login.username || settings.defaultUsername || undefined, password: login.password, keyPath: login.keyPath, saveTo },
@@ -288,11 +315,15 @@ function registerIpc() {
           const offer: SaveOffer = { kind: saveTo.kind, name: saveTo.name, replaced }
           const to = sessionOps.ownerOf(sid) ?? wc
           if (!to.isDestroyed()) to.send('session:offerSave', sid, offer)
-        }
+        },
+        jumps,
+        proxy
       },
       cols,
       rows
     ))
+    startLoginScript(sid, host)
+    return sid
   })
   ipcMain.handle('session:answerSave', (_e, sid: string, choice: 'save' | 'later' | 'never'): string | undefined => {
     const p = pendingSaves.get(sid)
@@ -328,14 +359,7 @@ function registerIpc() {
   ipcMain.on('session:answer', (_e, id: string, t: string) => sessionOps.answer(id, t))
   ipcMain.handle('session:sendEnable', (e, id: string): string | undefined => {
     if (sessionOps.ownerOf(id) !== e.sender) return 'That tab is not in this window.'
-    const hostId = sessionOps.hostOf(id)
-    const host = hostId ? store.getHost(hostId) : undefined
-    if (!host) return 'Enable passwords work on saved hosts only.'
-    const { name, secret } = store.enableSecret(host)
-    if (!name) return 'This host has no enable password. Edit the host (or its folder) and pick one under "Enable password".'
-    if (!secret) return `The credential “${name}” has no saved password.`
-    // The secret goes straight to the device; the window never sees it.
-    sessionOps.write(id, secret + '\r')
+    return typeEnable(id)
   })
   ipcMain.handle('session:setLogging', (e, id: string, on: boolean, title?: string) => {
     if (sessionOps.ownerOf(id) !== e.sender) throw new Error('That tab is not in this window.')
@@ -372,6 +396,45 @@ function registerIpc() {
     if (sessionOps.ownerOf(id) !== e.sender) throw new Error('That tab is not in this window.')
     return sessionOps.sendBreak(id)
   })
+  ipcMain.handle('knownHosts:list', () => listKnownHosts())
+  ipcMain.handle('knownHosts:remove', (_e, hostPort: string) => forgetHostKey(String(hostPort)))
+}
+
+/** Types a host's enable password into its session. The window never sees it. */
+function typeEnable(id: string): string | undefined {
+  const hostId = sessionOps.hostOf(id)
+  const host = hostId ? store.getHost(hostId) : undefined
+  if (!host) return 'Enable passwords work on saved hosts only.'
+  const { name, secret } = store.enableSecret(host)
+  if (!name) return 'This host has no enable password. Edit the host (or its folder) and pick one under "Enable password".'
+  if (!secret) return `The credential “${name}” has no saved password.`
+  // The secret goes straight to the device; the window never sees it.
+  sessionOps.write(id, secret + '\r')
+}
+
+/** Runs the host's (or its folder's) login script once the session is connected. */
+function startLoginScript(id: string, host: Host) {
+  const script = store.loginScriptFor(host)
+  if (!script) return
+  const off = sessionOps.watch(id, {
+    status: (st) => {
+      if (st !== 'connected') {
+        if (st === 'closed' || st === 'error') off()
+        return
+      }
+      off()
+      runLoginScript(script, {
+        write: (t) => sessionOps.write(id, t),
+        onData: (cb) => sessionOps.watch(id, { data: cb }),
+        sendEnable: () => typeEnable(id),
+        note: (t) => sessionOps.note(id, t),
+        isOpen: () => sessionOps.exists(id)
+      })
+    }
+  })
+}
+
+function registerIpcRest() {
 
   ipcMain.handle('sftp:list', (_e, id: string, dir: string) => sftpOps.list(id, dir))
   ipcMain.handle('sftp:mkdir', (_e, id: string, path: string) => sftpOps.mkdir(id, path))
@@ -494,6 +557,7 @@ function registerIpc() {
 app.whenReady().then(() => {
   ensureNpmOnPath()
   registerIpc()
+  registerIpcRest()
   createWindow()
   app.on('activate', () => BrowserWindow.getAllWindows().length === 0 && createWindow())
 })

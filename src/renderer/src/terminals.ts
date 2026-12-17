@@ -10,6 +10,8 @@ export const terminals = new Map<
     serialize?: () => string
     /** Types the host's enable password (it never reaches this window). */
     sendEnable?: () => void
+    /** Opens the host again if its connection has ended. */
+    reconnect?: () => void
     /** Serial: sends a break. */
     sendBreak?: () => void
     /** Starts or stops the session log. */

@@ -1,4 +1,4 @@
-import { AppWindow, Bot, ChevronDown, ChevronRight, Columns2, FileText, Megaphone, FolderTree, KeyRound, Moon, PanelLeft, Plus, Search, Settings as SettingsIcon, Sun, X, Zap } from 'lucide-react'
+import { AppWindow, Bot, ChevronDown, ChevronRight, Columns2, FileText, Megaphone, FolderTree, KeyRound, Moon, PanelLeft, Plus, RotateCw, Search, Settings as SettingsIcon, Sun, X, Zap } from 'lucide-react'
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { AiProvider } from '@shared/ai'
 import { DEFAULT_SERIAL, DEFAULT_SETTINGS, type Credential, type Folder, type Host, type ExportScope, type SessionStatus, type Settings, type ShellProfile, type TrashEntry } from '@shared/types'
@@ -288,12 +288,17 @@ export function App() {
       rest.splice(i < 0 ? rest.length : i, 0, moving)
       return rest
     })
+  const isDown = (id: string) => status[id] === 'closed' || status[id] === 'error'
+  const downHosts = () => tabs.filter((t) => t.kind === 'host' && isDown(t.id))
+  const reconnectAll = () => downHosts().forEach((t) => terminals.get(t.id)?.reconnect?.())
   const tabMenuFor = (t: TabSpec, x: number, y: number) =>
     setTabMenu({
       x,
       y,
       items: [
         { label: 'Move to new window', icon: <AppWindow size={14} />, run: () => detachTab(t.id) },
+        { label: 'Reconnect', icon: <RotateCw size={14} />, disabled: t.kind !== 'host' || !isDown(t.id), run: () => terminals.get(t.id)?.reconnect?.() },
+        { label: `Reconnect all disconnected (${downHosts().length})`, disabled: downHosts().length === 0, run: reconnectAll },
         null,
         { label: 'Close tab', icon: <X size={14} />, run: () => closeTab(t.id) },
         {
@@ -623,11 +628,14 @@ export function App() {
                 setTabMenu({
                   x: r.right - 280,
                   y: r.bottom + 4,
-                  items: tabs.map((t, i) => ({
-                    label: `${i < 9 ? `${i + 1}  ` : ''}${t.title}${status[t.id] === 'connected' ? '' : status[t.id] ? ` (${status[t.id]})` : ''}`,
-                    icon: <span className={'status ' + (status[t.id] ?? 'connecting')} />,
-                    run: () => selectTab(t.id)
-                  }))
+                  items: [
+                    ...tabs.map((t, i) => ({
+                      label: `${i < 9 ? `${i + 1}  ` : ''}${t.title}${status[t.id] === 'connected' ? '' : status[t.id] ? ` (${status[t.id]})` : ''}`,
+                      icon: <span className={'status ' + (status[t.id] ?? 'connecting')} />,
+                      run: () => selectTab(t.id)
+                    })),
+                    ...(downHosts().length ? [null, { label: `Reconnect all disconnected (${downHosts().length})`, icon: <RotateCw size={14} />, run: reconnectAll }] : [])
+                  ]
                 })
               }}
             >
@@ -865,6 +873,7 @@ export function App() {
           folderId={editing.folderId}
           folders={folders}
           credentials={credentials}
+          hosts={hosts}
           onClose={() => setEditing(undefined)}
           onSave={async (host, pw) => {
             try {
@@ -883,6 +892,7 @@ export function App() {
           parentId={editingFolder.parentId}
           folders={folders}
           credentials={credentials}
+          hosts={hosts}
           onClose={() => setEditingFolder(undefined)}
           onSave={async (f) => {
             const saved = await k.folders.save(f)

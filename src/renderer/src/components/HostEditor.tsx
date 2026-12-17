@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { DEFAULT_SERIAL, type AuthMethod, type Credential, type Folder, type Host, type Parity, type SerialOptions } from '@shared/types'
 import { buildTree, folderOptions } from '../tree'
+import { JumpHostsField, LoginScriptField } from './ConnectExtras'
 import { HostOptionsEditor } from './HostOptionsEditor'
 import { errText } from './ui'
 
@@ -15,11 +16,13 @@ interface Props {
   folderId?: string
   folders: Folder[]
   credentials: Credential[]
+  /** All saved hosts, for picking jump hosts. */
+  hosts?: Host[]
   onSave: (h: Host, pw?: string) => void
   onClose: () => void
 }
 
-export function HostEditor({ host, folderId, folders, credentials, onSave, onClose }: Props) {
+export function HostEditor({ host, folderId, folders, credentials, hosts = [], onSave, onClose }: Props) {
   const [h, setH] = useState<Host>(host ?? { id: '', name: '', protocol: 'ssh', port: 22, auth: 'password', folderId })
   const [pw, setPw] = useState<string>()
   const set = <K extends keyof Host>(k: K, v: Host[K]) => setH((x) => ({ ...x, [k]: v }))
@@ -258,6 +261,16 @@ export function HostEditor({ host, folderId, folders, credentials, onSave, onClo
             <span className="hint">Press Ctrl+Shift+E in the tab to type it after “enable”. Add one in Settings › Credentials (the username can be left empty).</span>
           </label>
         )}
+        {isSsh && (
+          <JumpHostsField
+            value={h.jumpHostIds}
+            onChange={(v) => set('jumpHostIds', v)}
+            hosts={hosts}
+            selfId={h.id}
+            inheritedHint={h.jumpHost ? `Imported: ${h.jumpHost}. Pick saved hosts here to use their saved logins instead.` : 'None, unless the folder sets some. Use them to reach devices behind a bastion.'}
+          />
+        )}
+        {network && <LoginScriptField value={h.loginScript} onChange={(v) => set('loginScript', v)} placeholderHint="Empty uses the folder's script, if any." />}
         {network && <HostOptionsEditor value={h.options} onChange={(o) => set('options', o)} />}
         <div className="colors">
           {COLORS.map((c) => (
@@ -289,6 +302,7 @@ export function FolderEditor({
   parentId,
   folders,
   credentials,
+  hosts = [],
   onSave,
   onClose
 }: {
@@ -296,6 +310,7 @@ export function FolderEditor({
   parentId?: string
   folders: Folder[]
   credentials: Credential[]
+  hosts?: Host[]
   onSave: (f: Folder) => void
   onClose: () => void
 }) {
@@ -378,6 +393,17 @@ export function FolderEditor({
           </select>
         </label>
         <span className="hint">Hosts (and subfolders) without their own username, credential or enable password use these.</span>
+        <JumpHostsField
+          value={defaults.jumpHostIds}
+          onChange={(v) => setF({ ...f, defaults: { ...defaults, jumpHostIds: v } })}
+          hosts={hosts}
+          inheritedHint="None. SSH hosts in this folder that pick no jump hosts of their own would go through these."
+        />
+        <LoginScriptField
+          value={defaults.loginScript}
+          onChange={(v) => setF({ ...f, defaults: { ...defaults, loginScript: v } })}
+          placeholderHint="Hosts with their own script use theirs instead."
+        />
         <HostOptionsEditor value={defaults.options} onChange={(o) => setF({ ...f, defaults: { ...defaults, options: o } })} />
         <div className="colors">
           {COLORS.map((c) => (

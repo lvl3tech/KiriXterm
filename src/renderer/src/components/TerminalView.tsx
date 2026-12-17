@@ -46,12 +46,17 @@ interface Props {
   header?: ReactNode
 }
 
+/** Seconds between automatic reconnect tries after a drop. */
+const BACKOFF = [3, 5, 10, 20, 30]
+
 export function TerminalView({ tab, active, focused, slot, dark, settings, onStatus, onFocus, onSize, onLog, onSnippets, header, footer }: Props) {
   const onSnippetsRef = useRef(onSnippets)
   onSnippetsRef.current = onSnippets
   const el = useRef<HTMLDivElement>(null)
   const fitRef = useRef<FitAddon>(undefined)
   const termRef = useRef<Terminal>(undefined)
+  /** Reconnect after a drop: the host's own setting (after folder defaults), else the global one. */
+  const autoRef = useRef<boolean | undefined>(undefined)
   const [banner, setBanner] = useState<{ status: SessionStatus; message?: string }>()
   const [offer, setOffer] = useState<SaveOffer>()
   const [pasteAsk, setPasteAsk] = useState<string>()
@@ -127,6 +132,7 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
           const pick: Partial<HostOptions> = {}
           for (const k of TERMINAL_OPTION_KEYS) if (o[k] !== undefined) (pick as Record<string, unknown>)[k] = o[k]
           setHostLook(pick)
+          autoRef.current = o.autoReconnect
         })
         .catch(() => {})
 
@@ -135,6 +141,9 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
     let sessionId: string | undefined
     /** The host's connection ended; Enter opens it again in this tab. */
     let ended = false
+    let wasConnected = false
+    let tries = 0
+    let retryTimer: ReturnType<typeof setTimeout> | undefined
     const offs: (() => void)[] = []
     const h = window.kiri
 
@@ -152,11 +161,18 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
         route(sid, () => {
           onStatus(tab.id, status)
           setBanner(status === 'connected' ? undefined : { status, message })
+          if (status === 'connected') {
+            wasConnected = true
+            tries = 0
+          }
           if (status === 'closed' || status === 'error') {
             term.write(`\r\n\x1b[90m[${message ?? status}]\x1b[0m\r\n`)
             if (tab.kind === 'host') {
               ended = true
-              term.write('\x1b[90mPress Enter to reconnect.\x1b[0m\r\n')
+              // Dropped (not logged out) after being connected: try again on a backoff.
+              const auto = autoRef.current ?? settingsRef.current.autoReconnect
+              if (status === 'error' && wasConnected && auto && tries < BACKOFF.length) scheduleRetry()
+              else term.write('\x1b[90mPress Enter to reconnect.\x1b[0m\r\n')
             }
           }
         })
@@ -230,13 +246,34 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
     })
     offs.push(() => selDisp.dispose(), () => bellDisp.dispose())
 
+    const reopen = () => {
+      clearTimeout(retryTimer)
+      retryTimer = undefined
+      ended = false
+      prompt = undefined
+      connect(h.session.open(tab.target, term.cols, term.rows))
+    }
+    const scheduleRetry = () => {
+      const wait = BACKOFF[tries++]
+      term.write(`\x1b[90mReconnecting in ${wait} s (try ${tries} of ${BACKOFF.length}). Enter to try now, Esc to stop.\x1b[0m\r\n`)
+      retryTimer = setTimeout(reopen, wait * 1000)
+    }
+    entry.reconnect = () => {
+      if (ended) reopen()
+    }
+    offs.push(() => clearTimeout(retryTimer))
+
     const input = term.onData((d) => {
       if (ended) {
         if (d === '\r') {
-          ended = false
-          prompt = undefined
           term.write('\r\n')
-          connect(h.session.open(tab.target, term.cols, term.rows))
+          tries = 0
+          reopen()
+        } else if (d === '\x1b' && retryTimer) {
+          clearTimeout(retryTimer)
+          retryTimer = undefined
+          tries = 0
+          term.write('\x1b[90mStopped. Press Enter to reconnect.\x1b[0m\r\n')
         }
         return
       }
@@ -305,7 +342,9 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
         onStatus(tab.id, 'error')
         if (tab.kind === 'host') {
           ended = true
-          term.write('\x1b[90mPress Enter to try again.\x1b[0m\r\n')
+          const auto = autoRef.current ?? settingsRef.current.autoReconnect
+          if (wasConnected && auto && tries < BACKOFF.length) scheduleRetry()
+          else term.write('\x1b[90mPress Enter to try again.\x1b[0m\r\n')
         }
       })
     }
