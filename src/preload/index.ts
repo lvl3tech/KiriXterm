@@ -36,9 +36,14 @@ const api: KiriApi = {
   },
   import: {
     detect: () => ipcRenderer.invoke('import:detect'),
-    run: (src, file) => ipcRenderer.invoke('import:run', src, file),
+    run: (src, file, passphrase) => ipcRenderer.invoke('import:run', src, file, passphrase),
     pickFile: () => ipcRenderer.invoke('import:pickFile'),
-    commit: (hosts) => ipcRenderer.invoke('import:commit', hosts)
+    commit: (hosts, indexes) => ipcRenderer.invoke('import:commit', hosts, indexes)
+  },
+  export: {
+    preview: (scope) => ipcRenderer.invoke('export:preview', scope),
+    run: (scope, format, passphrase) => ipcRenderer.invoke('export:run', scope, format, passphrase),
+    reveal: (path) => ipcRenderer.send('export:reveal', path)
   },
   session: {
     open: (id, c, r) => ipcRenderer.invoke('session:open', id, c, r),

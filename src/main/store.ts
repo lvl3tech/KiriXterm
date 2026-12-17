@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { DEFAULT_SETTINGS, type Credential, type Folder, type Host, type Settings, type TrashEntry } from '@shared/types'
 import type { AiProvider } from '@shared/ai'
 import * as lib from './library'
+import type { KiriFolder } from './exporters'
 
 interface StoreFile extends lib.Library {
   version: 2
@@ -92,18 +93,90 @@ export const store = {
       else s.hosts.push(h)
       return h
     }),
-  addMany: (hosts: Omit<Host, 'id'>[]): number =>
+  /**
+   * Adds imported hosts, skipping ones already saved. A KiriXterm file can also bring shared
+   * credentials (matched by name, created if missing) and passwords, given by position in hosts.
+   */
+  addMany: (
+    hosts: Omit<Host, 'id'>[],
+    extras?: {
+      hostPasswords?: Record<number, string>
+      credentials?: Omit<Credential, 'id'>[]
+      credSecrets?: Record<string, string>
+      folders?: KiriFolder[]
+    }
+  ): number =>
     change((s) => {
       const seen = new Set(s.hosts.map(key))
+      const tryEncrypt = (v: string) => {
+        try {
+          return encrypt(v)
+        } catch {
+          return undefined // no OS encryption: import the host, skip the password
+        }
+      }
+      const credByName = (name: string) => {
+        const found = s.credentials.find((c) => c.name.localeCompare(name, undefined, { sensitivity: 'accent' }) === 0)
+        if (found) return found.id
+        const from = extras?.credentials?.find((c) => c.name === name)
+        const cred: Credential = {
+          id: randomUUID(),
+          name,
+          username: from?.username,
+          kind: from?.kind === 'key' ? 'key' : 'password',
+          keyPath: from?.keyPath
+        }
+        const secret = extras?.credSecrets?.[name]
+        const enc = secret ? tryEncrypt(secret) : undefined
+        if (enc) s.credVault[cred.id] = enc
+        cred.hasSecret = !!enc
+        s.credentials.push(cred)
+        return cred.id
+      }
+      // Folder settings from a KiriXterm file fill in what the matching folder here doesn't set yet.
+      for (const f of extras?.folders ?? []) {
+        const id = lib.ensureFolderPath(s, f.path)
+        const folder = id && s.folders.find((x) => x.id === id)
+        if (!folder) continue
+        folder.color ??= f.color
+        const d = (folder.defaults ??= {})
+        d.username ??= f.username
+        if (f.credential) d.credentialId ??= credByName(f.credential)
+        if (f.enableCredential) d.enableCredentialId ??= credByName(f.enableCredential)
+        if (f.options && !d.options) d.options = f.options
+      }
       let added = 0
-      for (const { group, ...h } of hosts) {
-        if (seen.has(key(h))) continue
-        s.hosts.push({ ...h, id: randomUUID(), folderId: group ? lib.ensureFolderPath(s, group) : h.folderId })
+      hosts.forEach(({ group, credentialName, enableCredentialName, ...h }, i) => {
+        if (seen.has(key(h))) return
+        const host: Host = {
+          ...h,
+          id: randomUUID(),
+          folderId: group ? lib.ensureFolderPath(s, group) : h.folderId,
+          credentialId: credentialName ? credByName(credentialName) : h.credentialId,
+          enableCredentialId: enableCredentialName ? credByName(enableCredentialName) : h.enableCredentialId,
+          hasSavedPassword: false
+        }
+        const pw = extras?.hostPasswords?.[i]
+        const enc = pw ? tryEncrypt(pw) : undefined
+        if (enc) {
+          s.vault[host.id] = enc
+          host.hasSavedPassword = true
+        }
+        s.hosts.push(host)
         seen.add(key(h))
         added++
-      }
+      })
       return added
     }),
+  /** Everything an export needs; secrets are read one at a time through the getters below. */
+  exportView: () => {
+    const s = load()
+    return { hosts: s.hosts, folders: s.folders, credentials: s.credentials }
+  },
+  getCredentialSecret: (id: string): string | undefined => {
+    const v = load().credVault[id]
+    return v ? decrypt(v) : undefined
+  },
   removeHost: (id: string) => change((s) => entry(lib.removeHost(s, id))),
   moveHost: (id: string, folderId?: string, beforeId?: string) => change((s) => lib.moveHost(s, id, folderId, beforeId)),
   touchHost: (id: string) =>

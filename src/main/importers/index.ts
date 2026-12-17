@@ -5,6 +5,7 @@ import { basename, dirname, join, relative } from 'node:path'
 import { promisify } from 'node:util'
 import type { ImportResult, ImportSource } from '@shared/types'
 import { decodeText } from './ini'
+import { parseKiri } from '../exporters'
 import { parseMobaXterm } from './mobaxterm'
 import { parseOpenSsh } from './openssh'
 import { parsePuttyReg } from './putty'
@@ -62,7 +63,8 @@ export const LABELS: Record<ImportSource, string> = {
   openssh: 'OpenSSH config',
   winscp: 'WinSCP',
   securecrt: 'SecureCRT',
-  termius: 'Termius'
+  termius: 'Termius',
+  kirixterm: 'KiriXterm export'
 }
 
 export async function detectSources() {
@@ -72,7 +74,9 @@ export async function detectSources() {
     tabby: { available: !!paths.tabby(), path: paths.tabby() },
     openssh: { available: !!paths.openssh(), path: paths.openssh() },
     winscp: { available: !!paths.winscpIni() || (await regExists(WINSCP_KEY)), path: paths.winscpIni() ?? WINSCP_KEY },
-    securecrt: { available: !!paths.securecrt(), path: paths.securecrt() }
+    securecrt: { available: !!paths.securecrt(), path: paths.securecrt() },
+    // Only from a file someone exported; there is no default location.
+    kirixterm: { available: false, path: undefined }
   }
   return (Object.keys(found) as (keyof typeof found)[]).map((source) => ({ source, label: LABELS[source], ...found[source] }))
 }
@@ -119,6 +123,9 @@ export async function runImport(source: ImportSource, filePath?: string): Promis
         })
       return mergeResults('securecrt', parts)
     }
+    case 'kirixterm':
+      if (!filePath) throw new Error('Pick a .kirixterm file.')
+      return parseKiri(read(filePath)).result
     case 'termius':
       throw new Error('Termius import is not supported yet: Termius does not offer a session export file this app can read.')
   }

@@ -1,9 +1,10 @@
 import { AppWindow, Bot, ChevronDown, ChevronRight, Columns2, FileText, Megaphone, FolderTree, KeyRound, Moon, PanelLeft, Plus, Search, Settings as SettingsIcon, Sun, X, Zap } from 'lucide-react'
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { AiProvider } from '@shared/ai'
-import { DEFAULT_SERIAL, DEFAULT_SETTINGS, type Credential, type Folder, type Host, type SessionStatus, type Settings, type ShellProfile, type TrashEntry } from '@shared/types'
+import { DEFAULT_SERIAL, DEFAULT_SETTINGS, type Credential, type Folder, type Host, type ExportScope, type SessionStatus, type Settings, type ShellProfile, type TrashEntry } from '@shared/types'
 import { AiPanel } from './components/AiPanel'
 import { CommandPalette } from './components/CommandPalette'
+import { ExportDialog } from './components/ExportDialog'
 import { FolderEditor, HostEditor } from './components/HostEditor'
 import { ImportDialog } from './components/ImportDialog'
 import { Logo } from './components/Logo'
@@ -68,6 +69,7 @@ export function App() {
   const [confirmState, setConfirmState] = useState<{ opts: ConfirmOptions; resolve: (r: ConfirmResult) => void }>()
   const [tabMenu, setTabMenu] = useState<{ x: number; y: number; items: (MenuItem | null)[] }>()
   const [reveal, setReveal] = useState<{ id: string; n: number }>()
+  const [exportScope, setExportScope] = useState<ExportScope>()
   const tabstrip = useRef<HTMLDivElement>(null)
   const dark = useDark(settings.theme)
 
@@ -531,6 +533,7 @@ export function App() {
             reloadLibrary()
           }}
           onImport={() => setImporting(true)}
+          onExport={setExportScope}
         />
       )}
 
@@ -933,6 +936,7 @@ export function App() {
           }}
         />
       )}
+      {exportScope && <ExportDialog scope={exportScope} onClose={() => setExportScope(undefined)} />}
       {tabMenu && <ContextMenu {...tabMenu} onClose={() => setTabMenu(undefined)} />}
       {toast && (
         <div className="toast" key={toast.n}>

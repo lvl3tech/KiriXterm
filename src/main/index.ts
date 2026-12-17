@@ -3,7 +3,9 @@ import { existsSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { AI_PRESETS, type AiProvider, type ChatMessage } from '@shared/ai'
 import { agentStatus, ensureNpmOnPath, findAgent, shellFor } from './agents'
-import type { Credential, Folder, Handoff, Host, ImportSource, SaveOffer, Settings } from '@shared/types'
+import type { Credential, ExportFormat, ExportScope, Folder, Handoff, Host, ImportSource, SaveOffer, Settings } from '@shared/types'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { EXT as EXPORT_EXT, parseKiri, pickScope, toCsv, toKiri, toMobaXterm, toOpenSsh, type KiriExtras } from './exporters'
 import { randomUUID } from 'node:crypto'
 import { cancelChat, startChat } from './ai'
 import { detectLocal, envKeys, listModels } from './aiModels'
@@ -31,6 +33,13 @@ const overlay = (dark: boolean) => ({
   symbolColor: dark ? '#d8d8e0' : '#3a3a40',
   height: 48
 })
+
+/** Passwords from an unlocked KiriXterm file, held until the user confirms the import. */
+let pendingImport: { extras: KiriExtras; timer: NodeJS.Timeout } | undefined
+function clearPendingImport() {
+  if (pendingImport) clearTimeout(pendingImport.timer)
+  pendingImport = undefined
+}
 
 /** Tabs on their way to another window, by token. Each is taken once. */
 const handoffs = new Map<string, Handoff>()
@@ -158,13 +167,76 @@ function registerIpc() {
   ipcMain.handle('trash:purge', (_e, id?: string) => store.purge(id))
 
   ipcMain.handle('import:detect', () => detectSources())
-  ipcMain.handle('import:run', (_e, src: ImportSource, file?: string) => runImport(src, file))
-  ipcMain.handle('import:commit', (_e, hosts: Omit<Host, 'id'>[]) => store.addMany(hosts))
+  ipcMain.handle('import:run', (_e, src: ImportSource, file?: string, passphrase?: string) => {
+    clearPendingImport()
+    if (src !== 'kirixterm') return runImport(src, file)
+    if (!file) throw new Error('Pick a .kirixterm file.')
+    const { result, extras } = parseKiri(readFileSync(file, 'utf8'), passphrase || undefined)
+    // Unlocked passwords stay in memory only until the user imports or 10 minutes pass.
+    pendingImport = { extras, timer: setTimeout(clearPendingImport, 10 * 60 * 1000) }
+    return result
+  })
+  ipcMain.handle('import:commit', (_e, hosts: Omit<Host, 'id'>[], indexes?: number[]) => {
+    const x = pendingImport?.extras
+    clearPendingImport()
+    if (!x || !indexes || indexes.length !== hosts.length) return store.addMany(hosts)
+    const hostPasswords: Record<number, string> = {}
+    indexes.forEach((orig, i) => {
+      const pw = x.hostPasswords[orig]
+      if (pw) hostPasswords[i] = pw
+    })
+    return store.addMany(hosts, { hostPasswords, credentials: x.credentials, credSecrets: x.credSecrets, folders: x.folders })
+  })
+
+  // Export one host, a folder with everything in it, or the whole tree.
+  const scopeOk = (scope: ExportScope): ExportScope => {
+    if (scope?.kind === 'host' || scope?.kind === 'folder') return { kind: scope.kind, id: String(scope.id) }
+    return { kind: 'all' }
+  }
+  ipcMain.handle('export:preview', (_e, scope: ExportScope) => {
+    const view = store.exportView()
+    const picked = pickScope(view, scopeOk(scope))
+    const withPasswords = picked.hosts.filter(
+      ({ host }) => host.hasSavedPassword || view.credentials.find((c) => c.id === host.credentialId)?.hasSecret
+    ).length
+    return { label: picked.label, hosts: picked.hosts.length, withPasswords }
+  })
+  ipcMain.handle('export:run', async (e, scope: ExportScope, format: ExportFormat, passphrase?: string) => {
+    if (!(format in EXPORT_EXT)) throw new Error('Unknown format')
+    if (passphrase !== undefined && passphrase.length < 8) throw new Error('Use a passphrase of at least 8 characters.')
+    const view = store.exportView()
+    const picked = pickScope(view, scopeOk(scope))
+    if (!picked.hosts.length) throw new Error('There are no hosts to export here.')
+    const { ext, name } = EXPORT_EXT[format]
+    const safe = picked.label.replace(/[\\/:*?"<>|]+/g, '-').trim() || 'hosts'
+    const r = await dialog.showSaveDialog(BrowserWindow.fromWebContents(e.sender) ?? win!, {
+      title: 'Export hosts',
+      defaultPath: join(app.getPath('documents'), format === 'openssh' ? `${safe}.ssh-config` : `${safe}.${ext}`),
+      filters: [{ name, extensions: [format === 'openssh' ? 'ssh-config' : ext] }, { name: 'All files', extensions: ['*'] }]
+    })
+    if (r.canceled || !r.filePath) return undefined
+    let text: string
+    let skipped: string[] = []
+    if (format === 'kirixterm')
+      text = toKiri(
+        picked,
+        view.credentials,
+        passphrase ? { passphrase, hostPassword: (id) => store.getPassword(id), credSecret: (id) => store.getCredentialSecret(id) } : undefined
+      )
+    else if (format === 'mobaxterm') ({ text, skipped } = toMobaXterm(picked))
+    else if (format === 'openssh') ({ text, skipped } = toOpenSsh(picked))
+    else text = toCsv(picked, view.credentials)
+    writeFileSync(r.filePath, text, 'utf8')
+    return { path: r.filePath, count: picked.hosts.length - skipped.length, skipped }
+  })
+  ipcMain.on('export:reveal', (_e, path: string) => {
+    if (typeof path === 'string' && existsSync(path)) shell.showItemInFolder(path)
+  })
   ipcMain.handle('import:pickFile', async () => {
     const r = await dialog.showOpenDialog(win!, {
       properties: ['openFile'],
       filters: [
-        { name: 'Session files', extensions: ['reg', 'ini', 'mxtsessions', 'yaml', 'yml', 'conf', 'config', 'xml'] },
+        { name: 'Session files', extensions: ['kirixterm', 'reg', 'ini', 'mxtsessions', 'ssh-config', 'yaml', 'yml', 'conf', 'config', 'xml'] },
         { name: 'All files', extensions: ['*'] }
       ]
     })

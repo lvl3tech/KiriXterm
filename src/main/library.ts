@@ -91,7 +91,7 @@ export function migrate(lib: Library): boolean {
 }
 
 /** The ids of a folder and every folder inside it. */
-export function folderTree(lib: Library, folderId: string): Set<string> {
+export function folderTree(lib: Pick<Library, 'folders'>, folderId: string): Set<string> {
   const out = new Set([folderId])
   let grew = true
   while (grew) {
