@@ -189,6 +189,8 @@ function Chat({ activeTabId, providers, contextLines, onOpenSettings }: { active
   const [input, setInput] = useState('')
   const [withContext, setWithContext] = useState(true)
   const [pending, setPending] = useState<string>()
+  const pendingRef = useRef<string>(undefined)
+  const [thoughts, setThoughts] = useState<Record<number, string>>({})
   const [error, setError] = useState<{ message: string; link?: { label: string; url: string } }>()
   const scroller = useRef<HTMLDivElement>(null)
 
@@ -200,16 +202,28 @@ function Chat({ activeTabId, providers, contextLines, onOpenSettings }: { active
   useEffect(() => {
     const ai = window.kiri.ai
     const offs = [
+      ai.onThinking((id, text) => {
+        if (id !== pendingRef.current) return
+        setThoughts((t) => {
+          const i = messagesLen.current - 1
+          return { ...t, [i]: (t[i] ?? '') + text }
+        })
+      }),
       ai.onChunk((id, text) => {
-        if (id !== pending) return
+        if (id !== pendingRef.current) return
         setMessages((m) => {
           const last = m[m.length - 1]
           return [...m.slice(0, -1), { ...last, content: last.content + text }]
         })
       }),
-      ai.onDone((id) => id === pending && setPending(undefined)),
+      ai.onDone((id) => {
+        if (id !== pendingRef.current) return
+        pendingRef.current = undefined
+        setPending(undefined)
+      }),
       ai.onError((id, message, link) => {
-        if (id !== pending) return
+        if (id !== pendingRef.current) return
+        pendingRef.current = undefined
         setPending(undefined)
         // Drop the empty assistant bubble left by a failed reply.
         setMessages((m) => (m[m.length - 1]?.role === 'assistant' && !m[m.length - 1].content ? m.slice(0, -1) : m))
@@ -217,7 +231,9 @@ function Chat({ activeTabId, providers, contextLines, onOpenSettings }: { active
       })
     ]
     return () => offs.forEach((f) => f())
-  }, [pending])
+  }, [])
+  const messagesLen = useRef(0)
+  messagesLen.current = messages.length
 
   useEffect(() => {
     scroller.current?.scrollTo({ top: scroller.current.scrollHeight })
@@ -244,9 +260,15 @@ function Chat({ activeTabId, providers, contextLines, onOpenSettings }: { active
     const content = ctx ? `${text}\n\nTerminal output:\n\`\`\`\n${ctx}\n\`\`\`` : text
     const next: ChatMessage[] = [...messages, { role: 'user', content }]
     setMessages([...next, { role: 'assistant', content: '' }])
+    setThoughts((t) => {
+      const { [next.length]: _drop, ...rest } = t
+      return rest
+    })
     if (asked === undefined) setInput('')
     try {
-      setPending(await window.kiri.ai.chat(providerId, next))
+      const id = await window.kiri.ai.chat(providerId, next)
+      pendingRef.current = id
+      setPending(id)
     } catch (e) {
       setMessages(next)
       setError({ message: (e as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') })
@@ -279,7 +301,7 @@ function Chat({ activeTabId, providers, contextLines, onOpenSettings }: { active
         <button className="icon-btn" title="AI providers (Settings)" onClick={onOpenSettings}>
           <Settings2 size={15} />
         </button>
-        <button className="icon-btn" title="New chat" onClick={() => setMessages([])}>
+        <button className="icon-btn" title="New chat" onClick={() => (setMessages([]), setThoughts({}))}>
           <Plus size={15} />
         </button>
       </div>
@@ -293,7 +315,17 @@ function Chat({ activeTabId, providers, contextLines, onOpenSettings }: { active
         )}
         {messages.map((m, i) => (
           <div key={i} className={'msg ' + m.role}>
-            <MessageBody text={m.role === 'user' ? m.content.split('\n\nTerminal output:')[0] : m.content} tabId={activeTabId} />
+            {m.role === 'assistant' && thoughts[i] && (
+              <details className="ai-thoughts" open={!m.content && !!pending && i === messages.length - 1}>
+                <summary>{!m.content && pending && i === messages.length - 1 ? 'Thinking…' : 'Reasoning'}</summary>
+                <div>{thoughts[i]}</div>
+              </details>
+            )}
+            {m.role === 'assistant' && !m.content && !thoughts[i] && pending && i === messages.length - 1 ? (
+              <div className="ai-waiting">Waiting for the model…</div>
+            ) : (
+              <MessageBody text={m.role === 'user' ? m.content.split('\n\nTerminal output:')[0] : m.content} tabId={activeTabId} />
+            )}
             {m.role === 'user' && m.content.includes('\n\nTerminal output:') && <div className="ctx-tag">+ terminal output</div>}
           </div>
         ))}

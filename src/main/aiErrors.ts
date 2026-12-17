@@ -38,6 +38,10 @@ export function friendlyAiError(p: Pick<AiProvider, 'baseUrl' | 'name' | 'model'
   const billing = preset?.billingUrl ? { label: 'Add credits', url: preset.billingUrl } : undefined
   const keys = preset?.keyUrl ? { label: 'Manage API keys', url: preset.keyUrl } : undefined
 
+  if (/context.{0,20}(length|overflow|window|size)|maximum context|too many tokens|n_ctx|keep the first \d+ tokens/.test(all))
+    return {
+      message: `This chat plus the terminal output is longer than ${name}'s context window. Lower "Terminal lines sent as context" in Settings › AI & Integrations, start a new chat, or raise the context length where the model is loaded.${message ? ` (${message.slice(0, 200)})` : ''}`
+    }
   if (/insufficient_quota|credit|balance|billing|quota|payment|402/.test(all) || status === 402)
     return {
       message: `Your ${name} account is out of API credits. The key works, but the provider won't answer until credits are added. A ChatGPT or Claude subscription doesn't include API credits.`,

@@ -93,6 +93,7 @@ const api: KiriApi = {
     chat: (pid, msgs) => ipcRenderer.invoke('ai:chat', pid, msgs),
     cancel: (id) => ipcRenderer.send('ai:cancel', id),
     onChunk: (cb) => on('ai:chunk', cb),
+    onThinking: (cb) => on('ai:thinking', cb),
     onDone: (cb) => on('ai:done', cb),
     onError: (cb) => on('ai:error', cb),
     openAgent: (id, c, r) => ipcRenderer.invoke('ai:openAgent', id, c, r),
