@@ -2,7 +2,7 @@ import { Bot, Keyboard, Megaphone, FileText, FolderOpen, FolderTree, Highlighter
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { CLI_AGENTS, type AiProvider } from '@shared/ai'
 import { compileRules, highlightText, HIGHLIGHT_SETS, rulesFor, type HighlightColor, type HighlightRule } from '@shared/highlight'
-import type { Credential, Folder, Settings, ShellProfile, TrashEntry } from '@shared/types'
+import type { Credential, Folder, Settings, ShellProfile, TrashEntry, Workspace } from '@shared/types'
 import { askedVars, type Snippet } from '@shared/snippets'
 import { comboOf, conflicts, keyCapture, keyFor, SHORTCUTS } from '@shared/shortcuts'
 import { pathText } from '../tree'
@@ -128,6 +128,43 @@ export function SettingsPage(p: Props) {
     { section: 'appearance', label: 'Window background', hint: 'Translucent Windows 11 materials. Takes effect after restarting KiriXterm.', keywords: 'mica acrylic transparency vibrancy', control: seg('vibrancy', [['none', 'Solid'], ['mica', 'Mica'], ['acrylic', 'Acrylic']]) },
 
     // Hosts
+    // Window
+    { section: 'appearance', label: 'Show an icon in the notification area', hint: 'The tray icon opens KiriXterm and lists your recent hosts.', keywords: 'tray system notification taskbar', control: toggle('trayIcon') },
+    { section: 'appearance', label: 'Closing the window keeps KiriXterm running', hint: 'The window hides to the notification area and connections stay up. Quit from the tray icon’s menu.', keywords: 'tray minimize background close', control: toggle('closeToTray') },
+    {
+      section: 'appearance',
+      label: 'Show or hide from any app',
+      hint: 'A system-wide key that brings KiriXterm forward, or hides it when it is already in front.',
+      keywords: 'hotkey global quake shortcut',
+      control: (
+        <span className="ws-row">
+          <kbd>{keyFor('showHide', s.shortcuts) || 'Not set'}</kbd>
+          <button className="btn small" onClick={() => p.onSection('keyboard')}>
+            Change…
+          </button>
+        </span>
+      )
+    },
+    {
+      section: 'appearance',
+      label: 'Drop down from the top of the screen',
+      hint: 'Like a Quake console: the show/hide key slides KiriXterm across the top of the screen the mouse is on, above other windows. Turning this on sets the key to Ctrl+` if none is set.',
+      keywords: 'quake dropdown guake hotkey',
+      control: (
+        <label className="switch">
+          <input
+            type="checkbox"
+            checked={s.dropDown}
+            onChange={(e) => {
+              const on = e.target.checked
+              set(on && !keyFor('showHide', s.shortcuts) ? { dropDown: on, shortcuts: { ...s.shortcuts, showHide: 'Ctrl+`' } } : { dropDown: on })
+            }}
+          />
+          <span />
+        </label>
+      )
+    },
+    { section: 'appearance', label: 'Drop-down height', keywords: 'quake dropdown', control: num('dropDownHeight', 20, 100, 5, '% of the screen') },
     { section: 'hosts', label: 'Sort hosts and folders', hint: 'Manual keeps the order you drag them into.', keywords: 'order', control: seg('hostSort', [['name', 'By name'], ['recent', 'Recently used'], ['manual', 'Manual']]) },
     { section: 'hosts', label: 'Reopen last session’s tabs on startup', keywords: 'restore', control: toggle('restoreTabs') },
 
@@ -295,6 +332,7 @@ export function SettingsPage(p: Props) {
             {p.section === 'ai' && <AgentTabs settings={s} onChange={set} />}
             {p.section === 'ai' && <AiProviders providers={p.providers} onChange={p.onProvidersChanged} onRemove={p.onRemoveProvider} />}
             {p.section === 'connections' && <KnownHosts />}
+            {p.section === 'hosts' && <Workspaces settings={s} onChange={set} />}
             {p.section === 'trash' && <Trash version={p.trashVersion} onRestored={p.onRestored} />}
             {p.section === 'about' && <About />}
           </>
@@ -430,6 +468,72 @@ export function CredentialEditor({ cred, onClose, onSaved }: { cred: Credential;
 }
 
 const KIND_LABEL: Record<TrashEntry['kind'], string> = { host: 'Host', folder: 'Folder', credential: 'Credential', aiProvider: 'AI provider' }
+
+function Workspaces({ settings, onChange }: { settings: Settings; onChange: (p: Partial<Settings>) => void }) {
+  const [renaming, setRenaming] = useState<string>()
+  const [confirm, setConfirm] = useState<string>()
+  const list = settings.workspaces
+  const save = (next: Workspace[]) => onChange({ workspaces: next })
+  const move = (i: number, d: number) => {
+    const n = [...list]
+    ;[n[i], n[i + d]] = [n[i + d], n[i]]
+    save(n)
+  }
+  return (
+    <div className="set-group">
+      <div className="set-group-title">Workspaces ({list.length})</div>
+      <p className="hint para">Saved sets of tabs. Open one from Workspaces in the status bar or from Quick connect (Ctrl+K). To change one, open it, arrange the tabs, and save again with the same name.</p>
+      {list.map((w, i) => (
+        <div key={w.id} className="set-row">
+          <div className="set-label">
+            {renaming === w.id ? (
+              <input
+                autoFocus
+                defaultValue={w.name}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') e.currentTarget.blur()
+                  if (e.key === 'Escape') setRenaming(undefined)
+                }}
+                onBlur={(e) => {
+                  const v = e.currentTarget.value.trim()
+                  if (v) save(list.map((x) => (x.id === w.id ? { ...x, name: v } : x)))
+                  setRenaming(undefined)
+                }}
+              />
+            ) : (
+              <span>{w.name}</span>
+            )}
+            <span className="hint">
+              {w.tabs.map((t) => t.name ?? t.title).join(', ')}
+              {w.splitIndex !== undefined ? ' · split' : ''}
+            </span>
+          </div>
+          <span className="ws-row">
+            <button className="btn small" disabled={i === 0} onClick={() => move(i, -1)} title="Move up">
+              ↑
+            </button>
+            <button className="btn small" disabled={i === list.length - 1} onClick={() => move(i, 1)} title="Move down">
+              ↓
+            </button>
+            <button className="btn small" onClick={() => setRenaming(w.id)}>
+              Rename
+            </button>
+            {confirm === w.id ? (
+              <button className="btn small destructive" onClick={() => (save(list.filter((x) => x.id !== w.id)), setConfirm(undefined))}>
+                Delete
+              </button>
+            ) : (
+              <button className="btn small" onClick={() => setConfirm(w.id)}>
+                Delete…
+              </button>
+            )}
+          </span>
+        </div>
+      ))}
+      {list.length === 0 && <span className="hint para">No workspaces yet. Open the tabs you want, then Workspaces › Save open tabs as a workspace.</span>}
+    </div>
+  )
+}
 
 function KnownHosts() {
   const [items, setItems] = useState<{ hostPort: string; fingerprint: string; added?: string }[]>([])
@@ -876,7 +980,7 @@ function ShortcutEditor({ settings: s, onChange }: { settings: Settings; onChang
             <div className="set-label">
               <span>{a.label}</span>
               <span className="hint">
-                {a.scope === 'terminal' ? 'In a terminal. ' : ''}
+                {a.scope === 'terminal' ? 'In a terminal. ' : a.scope === 'global' ? 'Works from any app, even when KiriXterm is hidden. ' : ''}
                 {clash.has(a.id) && <span className="danger-text">Same keys as another shortcut. </span>}
               </span>
             </div>

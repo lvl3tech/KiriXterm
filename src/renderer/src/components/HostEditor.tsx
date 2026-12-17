@@ -271,6 +271,10 @@ export function HostEditor({ host, folderId, folders, credentials, hosts = [], o
           />
         )}
         {network && <LoginScriptField value={h.loginScript} onChange={(v) => set('loginScript', v)} placeholderHint="Empty uses the folder's script, if any." />}
+        <label className="field">
+          <span className="field-label">Notes</span>
+          <textarea className="notes-field" value={h.notes ?? ''} placeholder="Rack and port, circuit IDs, who to call, quirks…" onChange={(e) => set('notes', e.target.value || undefined)} />
+        </label>
         {network && <HostOptionsEditor value={h.options} onChange={(o) => set('options', o)} />}
         <div className="colors">
           {COLORS.map((c) => (

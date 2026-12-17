@@ -4,11 +4,12 @@ export interface ShortcutAction {
   label: string
   /** Default combo, like "Ctrl+Shift+E". */
   key: string
-  /** app: anywhere in the window. terminal: only while a terminal has focus. */
-  scope: 'app' | 'terminal'
+  /** app: anywhere in the window. terminal: only while a terminal has focus. global: from any app (registered with Windows). */
+  scope: 'app' | 'terminal' | 'global'
 }
 
 export const SHORTCUTS: ShortcutAction[] = [
+  { id: 'showHide', label: 'Show or hide KiriXterm (from any app)', key: '', scope: 'global' },
   { id: 'palette', label: 'Connect to a host or open a shell', key: 'Ctrl+K', scope: 'app' },
   { id: 'settings', label: 'Open Settings', key: 'Ctrl+,', scope: 'app' },
   { id: 'newShell', label: 'New local shell', key: 'Ctrl+Shift+T', scope: 'app' },
@@ -75,3 +76,12 @@ export function conflicts(custom: Record<string, string> | undefined): Set<strin
 
 /** True while Settings is recording a new shortcut, so the old one doesn't fire. */
 export const keyCapture = { active: false }
+
+/** "Ctrl+Shift+`" → an Electron accelerator ("Control+Shift+`"). */
+export function toAccelerator(combo: string): string {
+  return combo
+    .replace(/\+\+$/, '+Plus')
+    .split('+')
+    .map((p, i, all) => (i < all.length - 1 ? ({ Ctrl: 'Control', Win: 'Super' } as Record<string, string>)[p] ?? p : p === 'Esc' ? 'Escape' : p))
+    .join('+')
+}

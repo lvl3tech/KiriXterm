@@ -1,18 +1,19 @@
-import { AppWindow, Bot, ChevronDown, ChevronRight, Columns2, FileText, Megaphone, FolderTree, KeyRound, Moon, PanelLeft, Plus, RotateCw, Search, Settings as SettingsIcon, Sun, X, Zap } from 'lucide-react'
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { AppWindow, Bot, ChevronDown, ChevronRight, Columns2, FileText, Megaphone, FolderTree, KeyRound, Moon, PanelLeft, Pencil, Plus, RotateCw, LayoutGrid, StickyNote, Search, Settings as SettingsIcon, Sun, X, Zap } from 'lucide-react'
+import { Fragment, type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { AiProvider } from '@shared/ai'
-import { DEFAULT_SERIAL, DEFAULT_SETTINGS, type Credential, type Folder, type Host, type ExportScope, type SessionStatus, type Settings, type ShellProfile, type TrashEntry } from '@shared/types'
+import { DEFAULT_SERIAL, DEFAULT_SETTINGS, type Credential, type Folder, type Host, type ExportScope, type SessionStatus, type Workspace, type Settings, type ShellProfile, type TrashEntry } from '@shared/types'
 import { AiPanel } from './components/AiPanel'
 import { CommandPalette } from './components/CommandPalette'
 import { ExportDialog } from './components/ExportDialog'
-import { FolderEditor, HostEditor } from './components/HostEditor'
+import { COLORS as TAB_COLORS, FolderEditor, HostEditor } from './components/HostEditor'
+import { HostNotes } from './components/HostNotes'
 import { ImportDialog } from './components/ImportDialog'
 import { Logo } from './components/Logo'
 import { SettingsPage, type SettingsSection } from './components/SettingsPage'
 import { SftpPanel } from './components/SftpPanel'
 import { Sidebar } from './components/Sidebar'
 import { TerminalView, type TabSpec } from './components/TerminalView'
-import { ConfirmDialog, ContextMenu, errText, Resizer, type ConfirmOptions, type ConfirmResult, type MenuItem } from './components/ui'
+import { ConfirmDialog, ContextMenu, errText, Resizer, type ConfirmOptions, type ConfirmResult, type MenuRow } from './components/ui'
 import { handedOff, sendToTab, terminals } from './terminals'
 import { ButtonBar, CommandBar, SnippetPicker, VarDialog, type PendingSend, type SendTarget } from './components/Send'
 import { askedVars, buttonsFor, fillSnippet, toKeystrokes, type Snippet, type SnippetContext } from '@shared/snippets'
@@ -67,9 +68,11 @@ export function App() {
   const [trashVersion, setTrashVersion] = useState(0)
   const [toast, setToast] = useState<{ msg: string; undo?: string; n: number }>()
   const [confirmState, setConfirmState] = useState<{ opts: ConfirmOptions; resolve: (r: ConfirmResult) => void }>()
-  const [tabMenu, setTabMenu] = useState<{ x: number; y: number; items: (MenuItem | null)[] }>()
+  const [tabMenu, setTabMenu] = useState<{ x: number; y: number; items: MenuRow[] }>()
   const [reveal, setReveal] = useState<{ id: string; n: number }>()
   const [exportScope, setExportScope] = useState<ExportScope>()
+  const [renaming, setRenaming] = useState<string>()
+  const [notesOpen, setNotesOpen] = useState(false)
   const tabstrip = useRef<HTMLDivElement>(null)
   const dark = useDark(settings.theme)
 
@@ -198,6 +201,22 @@ export function App() {
   )
   const openShell = useCallback((s: ShellProfile) => openTab({ title: s.name, kind: 'local', target: s.id }), [openTab])
 
+  // The tray menu's recent hosts, and messages from the main process (e.g. the hotkey is taken).
+  const hostsRef = useRef(hosts)
+  hostsRef.current = hosts
+  const connectRef = useRef(connect)
+  connectRef.current = connect
+  useEffect(() => {
+    const offs = [
+      k.app.onConnectHost((id) => {
+        const h = hostsRef.current.find((x) => x.id === id)
+        if (h) connectRef.current(h)
+      }),
+      k.app.onNotice((m) => setToast({ msg: m, n: Date.now() }))
+    ]
+    return () => offs.forEach((f) => f())
+  }, [])
+
   // Reopen last session's tabs (hosts and local shells) if the user asked for it.
   const restored = useRef(false)
   useEffect(() => {
@@ -227,6 +246,65 @@ export function App() {
     setFocused(id)
     requestAnimationFrame(() => tabstrip.current?.querySelector(`[data-tab="${id}"]`)?.scrollIntoView({ inline: 'nearest', block: 'nearest' }))
   }
+
+  /** What a tab shows: the user's name for it, else the host or shell name. */
+  const tabLabel = (t: TabSpec) => t.name ?? t.title
+  const tabColor = (t: TabSpec) => t.color ?? (t.kind === 'host' ? hosts.find((h) => h.id === t.target)?.color : undefined)
+  const patchTab = (id: string, patch: Partial<TabSpec>) => setTabs((ts) => ts.map((t) => (t.id === id ? { ...t, ...patch } : t)))
+
+  // Workspaces: saved sets of host and shell tabs, with their names, colors and split.
+  const saveWorkspace = async () => {
+    const list = tabs.filter((t) => t.kind === 'host' || t.kind === 'local')
+    if (!list.length) return flash('Open some host or shell tabs first.')
+    const r = await ask({
+      title: 'Save these tabs as a workspace',
+      body: `${plural(list.length, 'tab')}: ${list.map(tabLabel).join(', ')}. Using a name you already have replaces that workspace.`,
+      input: { label: 'Name', placeholder: 'For example: Core switches' },
+      confirmLabel: 'Save workspace'
+    })
+    if (!r.ok || !r.text) return
+    const name = r.text
+    const at = split ? list.findIndex((t) => t.id === split) : -1
+    const same = settings.workspaces.find((w) => w.name.toLowerCase() === name.toLowerCase())
+    const ws: Workspace = {
+      id: same?.id ?? crypto.randomUUID(),
+      name,
+      tabs: list.map((t) => ({ kind: t.kind as 'host' | 'local', target: t.target, title: t.title, name: t.name, color: t.color })),
+      splitIndex: at >= 0 ? at : undefined
+    }
+    updateSettings({ workspaces: same ? settings.workspaces.map((w) => (w.id === same.id ? ws : w)) : [...settings.workspaces, ws] })
+    flash(same ? `Updated workspace ${name}` : `Saved workspace ${name}`)
+  }
+  const openWorkspace = (ws: Workspace) => {
+    let skipped = 0
+    let splitId: string | undefined
+    let first: string | undefined
+    ws.tabs.forEach((t, i) => {
+      const there = t.kind === 'host' ? hosts.some((h) => h.id === t.target) : shells.some((x) => x.id === t.target)
+      if (!there) return skipped++
+      const id = openTab({ ...t })
+      if (i === ws.splitIndex) splitId = id
+      else first ??= id
+    })
+    if (splitId && first) {
+      setActive(first)
+      setSplit(splitId)
+      setFocused(first)
+    } else if (first) selectTab(first)
+    if (skipped) flash(`${plural(skipped, 'tab')} skipped: the host or shell no longer exists.`)
+    setTimeout(reloadLibrary, 500)
+  }
+  const workspaceMenu = (x: number, y: number) =>
+    setTabMenu({
+      x,
+      y,
+      items: [
+        ...settings.workspaces.map((w) => ({ label: `${w.name}  (${w.tabs.length})`, icon: <LayoutGrid size={14} />, run: () => openWorkspace(w) })),
+        ...(settings.workspaces.length ? [null] : []),
+        { label: 'Save open tabs as a workspace…', icon: <Plus size={14} />, disabled: !tabs.some((t) => t.kind === 'host' || t.kind === 'local'), run: saveWorkspace },
+        { label: 'Manage workspaces…', disabled: !settings.workspaces.length, run: () => openSettings('hosts') }
+      ]
+    })
 
   const removeTab = (id: string) => {
     setTabs((ts) => {
@@ -296,6 +374,9 @@ export function App() {
       x,
       y,
       items: [
+        { label: 'Rename tab…', icon: <Pencil size={14} />, run: () => setRenaming(t.id) },
+        { swatches: TAB_COLORS, label: 'Tab color', current: t.color, pick: (color) => patchTab(t.id, { color }) },
+        null,
         { label: 'Move to new window', icon: <AppWindow size={14} />, run: () => detachTab(t.id) },
         { label: 'Reconnect', icon: <RotateCw size={14} />, disabled: t.kind !== 'host' || !isDown(t.id), run: () => terminals.get(t.id)?.reconnect?.() },
         { label: `Reconnect all disconnected (${downHosts().length})`, disabled: downHosts().length === 0, run: reconnectAll },
@@ -574,7 +655,8 @@ export function App() {
               <div
                 key={t.id}
                 data-tab={t.id}
-                className={'tab' + (panes.includes(t.id) ? ' visible' : '') + (t.id === focusedTab?.id ? ' active' : '')}
+                className={'tab' + (panes.includes(t.id) ? ' visible' : '') + (t.id === focusedTab?.id ? ' active' : '') + (tabColor(t) ? ' colored' : '')}
+                style={tabColor(t) ? ({ '--tab-color': tabColor(t) } as CSSProperties) : undefined}
                 onMouseDown={(e) => {
                   if (e.button === 1) {
                     e.preventDefault()
@@ -586,7 +668,7 @@ export function App() {
                   tabMenuFor(t, e.clientX, e.clientY)
                 }}
                 // Drag to reorder; drop outside the window to give the tab its own window.
-                draggable
+                draggable={renaming !== t.id}
                 onDragStart={(e) => {
                   e.dataTransfer.setData(TAB_DND, t.id)
                   e.dataTransfer.effectAllowed = 'move'
@@ -609,7 +691,30 @@ export function App() {
                 title={tabTooltip(t)}
               >
                 <span className={'status ' + (status[t.id] ?? 'connecting')} />
-                <span className="tab-title">{t.title}</span>
+                {renaming === t.id ? (
+                  <input
+                    className="tab-rename"
+                    autoFocus
+                    defaultValue={tabLabel(t)}
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onFocus={(e) => e.currentTarget.select()}
+                    onKeyDown={(e) => {
+                      e.stopPropagation()
+                      if (e.key === 'Enter') e.currentTarget.blur()
+                      if (e.key === 'Escape') setRenaming(undefined)
+                    }}
+                    onBlur={(e) => {
+                      if (renaming !== t.id) return
+                      const v = e.currentTarget.value.trim()
+                      patchTab(t.id, { name: v && v !== t.title ? v : undefined })
+                      setRenaming(undefined)
+                    }}
+                  />
+                ) : (
+                  <span className="tab-title" onDoubleClick={() => setRenaming(t.id)}>
+                    {tabLabel(t)}
+                  </span>
+                )}
                 <button className="tab-close" onMouseDown={(e) => e.stopPropagation()} onClick={() => closeTab(t.id)} title="Close tab (Ctrl+Shift+W)">
                   <X size={12} />
                 </button>
@@ -630,7 +735,7 @@ export function App() {
                   y: r.bottom + 4,
                   items: [
                     ...tabs.map((t, i) => ({
-                      label: `${i < 9 ? `${i + 1}  ` : ''}${t.title}${status[t.id] === 'connected' ? '' : status[t.id] ? ` (${status[t.id]})` : ''}`,
+                      label: `${i < 9 ? `${i + 1}  ` : ''}${tabLabel(t)}${status[t.id] === 'connected' ? '' : status[t.id] ? ` (${status[t.id]})` : ''}`,
                       icon: <span className={'status ' + (status[t.id] ?? 'connecting')} />,
                       run: () => selectTab(t.id)
                     })),
@@ -706,7 +811,7 @@ export function App() {
                   split ? (
                     <div className="pane-head">
                       <span className={'status ' + (status[t.id] ?? 'connecting')} />
-                      {t.title}
+                      {tabLabel(t)}
                       <button className="tab-close" title="Close pane" onClick={() => closeTab(t.id)}>
                         <X size={12} />
                       </button>
@@ -752,7 +857,7 @@ export function App() {
             onClose={() => setCommandBar(false)}
           />
         )}
-
+        {notesOpen && !settingsOpen && focusedHost && <HostNotes key={focusedHost.id} host={focusedHost} onClose={() => setNotesOpen(false)} onSaved={reloadLibrary} />}
         {settings.showStatusBar && (
           <footer className="statusbar">
             <span>
@@ -773,7 +878,7 @@ export function App() {
                 </button>
               </span>
             ) : (
-              focusedTab && <span>{focusedTab.title}</span>
+              focusedTab && <span>{tabLabel(focusedTab)}</span>
             )}
             {focusedHost && (
               <span className="addr">
@@ -816,6 +921,20 @@ export function App() {
             )}
             {focusedTab && sizes[focusedTab.id] && <span>{sizes[focusedTab.id]}</span>}
             <span className="spacer" />
+            {focusedHost && (
+              <button className={notesOpen ? 'on' : focusedHost.notes ? 'has' : ''} onClick={() => setNotesOpen((v) => !v)} title={focusedHost.notes ? 'Notes for this host' : 'Add notes for this host'}>
+                <StickyNote size={13} /> Notes
+              </button>
+            )}
+            <button
+              onClick={(e) => {
+                const r = e.currentTarget.getBoundingClientRect()
+                workspaceMenu(r.left, r.top)
+              }}
+              title="Workspaces: open a saved set of tabs, or save the open ones"
+            >
+              <LayoutGrid size={13} /> Workspaces
+            </button>
             <button className={commandBar ? 'on' : ''} onClick={() => setCommandBar((v) => !v)} title="Send commands to several tabs at once (Ctrl+Shift+M)">
               <Megaphone size={13} /> Send to many
             </button>
@@ -936,7 +1055,7 @@ export function App() {
           }}
         />
       )}
-      {palette && <CommandPalette hosts={hosts} folders={folders} shells={shells} onConnect={connect} onOpenShell={openShell} onClose={() => setPalette(false)} />}
+      {palette && <CommandPalette hosts={hosts} folders={folders} shells={shells} workspaces={settings.workspaces} onOpenWorkspace={openWorkspace} onConnect={connect} onOpenShell={openShell} onClose={() => setPalette(false)} />}
       {confirmState && (
         <ConfirmDialog
           opts={confirmState.opts}

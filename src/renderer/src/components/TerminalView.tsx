@@ -21,6 +21,10 @@ export interface TabSpec {
   target: string
   /** Set when the tab came from another window: take over that live session instead of opening one. */
   handoff?: string
+  /** The user's own name for the tab (Rename tab). */
+  name?: string
+  /** The user's tab color; host tabs otherwise use the host's color. */
+  color?: string
 }
 
 interface Props {

@@ -21,6 +21,7 @@ import { store } from './store'
 import { folderPath } from './library'
 import { expandPath, logFilePath } from './sessionLog'
 import { homedir } from 'node:os'
+import { desktop } from './desktop'
 
 let win: BrowserWindow | undefined
 
@@ -101,6 +102,13 @@ function createWindow(detached?: { token: string; at?: { x: number; y: number } 
     w.on('closed', () => sessionOps.closeOwnedBy(wcId))
   } else {
     win = w
+    // Close to tray: the window hides and its sessions stay up. Quit from the tray menu.
+    w.on('close', (ev) => {
+      if (!desktop.quitting && store.getSettings().closeToTray) {
+        ev.preventDefault()
+        w.hide()
+      }
+    })
     // The main window owns the app: closing it closes every tab window too.
     w.on('closed', () => {
       win = undefined
@@ -257,6 +265,7 @@ function registerIpc() {
     if (host.protocol === 'telnet' || host.protocol === 'serial') {
       const login = store.resolveLogin(host)
       store.touchHost(host.id)
+    desktop.refreshTray()
       const opts = {
         terminalType: eff.terminalType,
         encoding: eff.encoding,
@@ -274,6 +283,7 @@ function registerIpc() {
       ? { kind: 'credential', id: login.credential.id, name: login.credential.name }
       : { kind: 'host', id: host.id, name: host.name }
     store.touchHost(host.id)
+    desktop.refreshTray()
     const wc = e.sender
     // Jump hosts: saved hosts (the host's own list or its folder's), else imported ProxyJump text.
     const saved = store.jumpsFor(host)
@@ -457,7 +467,12 @@ function registerIpcRest() {
 
   ipcMain.handle('shells:list', () => detectShells())
   ipcMain.handle('settings:get', () => store.getSettings())
-  ipcMain.handle('settings:set', (_e, s: Partial<Settings>) => store.setSettings(s))
+  ipcMain.handle('settings:set', (e, s: Partial<Settings>) => {
+    const next = store.setSettings(s)
+    const problem = desktop.apply(next)
+    if (problem) e.sender.send('app:notice', problem)
+    return next
+  })
 
   ipcMain.handle('ai:providers', () => store.listAiProviders())
   ipcMain.handle('ai:saveProvider', (_e, p: AiProvider, key?: string) => store.saveAiProvider(p, key))
@@ -554,12 +569,24 @@ function registerIpcRest() {
   })
 }
 
+// One copy of the app: starting it again brings the running window forward (it may be in the tray).
+if (!app.requestSingleInstanceLock()) app.quit()
+app.on('second-instance', () => desktop.show())
+
 app.whenReady().then(() => {
   ensureNpmOnPath()
   registerIpc()
   registerIpcRest()
+  desktop.init({
+    win: () => win,
+    settings: () => store.getSettings(),
+    hosts: () => store.listHosts(),
+    connect: (hostId) => win?.webContents.send('app:connect', hostId)
+  })
   createWindow()
-  app.on('activate', () => BrowserWindow.getAllWindows().length === 0 && createWindow())
+  const problem = desktop.apply(store.getSettings())
+  if (problem) win?.webContents.once('did-finish-load', () => win?.webContents.send('app:notice', problem))
+  app.on('activate', () => (BrowserWindow.getAllWindows().length === 0 ? createWindow() : desktop.show()))
 })
 app.on('window-all-closed', () => {
   sessionOps.closeAll()

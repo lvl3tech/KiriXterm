@@ -488,3 +488,23 @@ body.resizing-x .xterm, body.resizing-y .xterm { pointer-events: none; }
 .known-row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 7px; background: var(--hover); font-size: 12px; }
 .known-row .grow { flex: 1; min-width: 0; }
 .known-row code { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
+
+/* Phase 5: tab names and colors, swatches in menus, notes, workspaces */
+.ctx-swatches { display: flex; align-items: center; gap: 6px; padding: 4px 10px; height: 32px; }
+.ctx-swatch-label { flex: 1; color: var(--muted); font-size: 12px; }
+.ctxmenu .swatch, .swatch { width: 16px; height: 16px; min-width: 16px; padding: 0; border-radius: 50%; border: 2px solid transparent; }
+.ctxmenu .swatch:hover { filter: brightness(1.15); background-clip: padding-box; }
+.swatch.on { border-color: var(--text); }
+.tab.colored { box-shadow: inset 0 -2px 0 var(--tab-color); }
+.tab.colored .tab-title { color: color-mix(in srgb, var(--tab-color) 55%, var(--text)); }
+.tab-rename { width: 120px; height: 22px; padding: 0 6px; font-size: 12px; border-radius: 5px; }
+.confirm-input { display: flex; flex-direction: column; gap: 6px; margin: 8px 0 4px; font-size: 12px; }
+.notes-pop { position: absolute; right: 12px; bottom: 34px; z-index: 30; width: 340px; padding: 10px; border-radius: 10px; background: var(--raised); border: 1px solid var(--line-2); box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 8px; }
+.notes-pop textarea { min-height: 140px; resize: vertical; font-size: 12px; line-height: 1.45; }
+.notes-pop header { display: flex; align-items: center; gap: 6px; font-weight: 500; }
+.notes-pop header .grow { flex: 1; }
+.card-note { color: var(--muted); flex: none; }
+.ws-row { display: flex; align-items: center; gap: 8px; }
+.ws-row .grow { flex: 1; min-width: 0; }
+.notes-field { min-height: 64px; resize: vertical; font-size: 12px; }
+.statusbar button.has { color: var(--accent); }
