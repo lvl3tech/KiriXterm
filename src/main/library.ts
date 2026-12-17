@@ -317,6 +317,8 @@ export function moveFolder(lib: Library, id: string, parentId: string | undefine
 }
 
 const OPTION_KEYS: (keyof HostOptions)[] = [
+  'pasteLineDelayMs',
+  'pasteCharDelayMs',
   'keepaliveSec',
   'connectTimeoutSec',
   'terminalType',

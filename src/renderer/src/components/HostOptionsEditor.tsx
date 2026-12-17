@@ -18,7 +18,7 @@ export function HostOptionsEditor({ value, onChange, showLogin = true }: { value
       <option value="off">Off</option>
     </select>
   )
-  const num = (k: 'keepaliveSec' | 'connectTimeoutSec' | 'fontSize' | 'scrollback', placeholder = 'Inherited') => (
+  const num = (k: 'keepaliveSec' | 'connectTimeoutSec' | 'fontSize' | 'scrollback' | 'pasteLineDelayMs' | 'pasteCharDelayMs', placeholder = 'Inherited') => (
     <input type="number" value={o[k] ?? ''} placeholder={placeholder} onChange={(e) => set(k, e.target.value === '' ? undefined : Math.max(0, Number(e.target.value)))} />
   )
   const count = Object.keys(o).length
@@ -97,6 +97,14 @@ export function HostOptionsEditor({ value, onChange, showLogin = true }: { value
         <label>
           Log folder
           <input value={o.logDir ?? ''} placeholder="Inherited" onChange={(e) => set('logDir', e.target.value || undefined)} />
+        </label>
+        <label>
+          Paste pause per line (ms)
+          {num('pasteLineDelayMs')}
+        </label>
+        <label>
+          Paste pause per character (ms)
+          {num('pasteCharDelayMs')}
         </label>
         <label>
           Keyword highlighting

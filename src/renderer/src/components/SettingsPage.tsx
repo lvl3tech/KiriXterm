@@ -1,12 +1,15 @@
-import { Bot, FileText, FolderOpen, FolderTree, Highlighter, Info, KeyRound, Monitor, Palette, Plus, RotateCcw, Search, Server, Trash2, X } from 'lucide-react'
+import { Bot, Keyboard, Megaphone, FileText, FolderOpen, FolderTree, Highlighter, Info, KeyRound, Monitor, Palette, Plus, RotateCcw, Search, Server, Trash2, X } from 'lucide-react'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { CLI_AGENTS, type AiProvider } from '@shared/ai'
 import { compileRules, highlightText, HIGHLIGHT_SETS, rulesFor, type HighlightColor, type HighlightRule } from '@shared/highlight'
-import type { Credential, Settings, ShellProfile, TrashEntry } from '@shared/types'
+import type { Credential, Folder, Settings, ShellProfile, TrashEntry } from '@shared/types'
+import { askedVars, type Snippet } from '@shared/snippets'
+import { comboOf, conflicts, keyCapture, keyFor, SHORTCUTS } from '@shared/shortcuts'
+import { pathText } from '../tree'
 import { AiProviders } from './AiProviders'
 import { errText } from './ui'
 
-export type SettingsSection = 'appearance' | 'hosts' | 'terminal' | 'connections' | 'logging' | 'highlighting' | 'credentials' | 'ai' | 'trash' | 'about'
+export type SettingsSection = 'appearance' | 'hosts' | 'terminal' | 'connections' | 'logging' | 'highlighting' | 'snippets' | 'keyboard' | 'credentials' | 'ai' | 'trash' | 'about'
 
 const SECTIONS: { id: SettingsSection; label: string; icon: ReactNode }[] = [
   { id: 'appearance', label: 'Appearance', icon: <Palette size={15} /> },
@@ -15,6 +18,8 @@ const SECTIONS: { id: SettingsSection; label: string; icon: ReactNode }[] = [
   { id: 'connections', label: 'Connections', icon: <Server size={15} /> },
   { id: 'logging', label: 'Session logs', icon: <FileText size={15} /> },
   { id: 'highlighting', label: 'Highlighting', icon: <Highlighter size={15} /> },
+  { id: 'snippets', label: 'Snippets & sending', icon: <Megaphone size={15} /> },
+  { id: 'keyboard', label: 'Keyboard shortcuts', icon: <Keyboard size={15} /> },
   { id: 'credentials', label: 'Credentials', icon: <KeyRound size={15} /> },
   { id: 'ai', label: 'AI & Integrations', icon: <Bot size={15} /> },
   { id: 'trash', label: 'Recently deleted', icon: <Trash2 size={15} /> },
@@ -31,6 +36,9 @@ interface Props {
   section: SettingsSection
   onSection: (s: SettingsSection) => void
   onChange: (patch: Partial<Settings>) => void
+  folders: Folder[]
+  /** Snippet to open for editing ('new' adds one). */
+  focusSnippet?: string
   onCredentialsChanged: () => void
   onProvidersChanged: () => void
   onDeleteCredential: (c: Credential) => void
@@ -206,6 +214,11 @@ export function SettingsPage(p: Props) {
       })
     ),
 
+    // Snippets & sending
+    { section: 'snippets', label: 'Show the button bar', hint: 'Snippet buttons under a host’s terminal. A button can be for every host or for one folder.', keywords: 'buttons toolbar', control: toggle('showButtonBar') },
+    { section: 'snippets', label: 'Pause between lines when pasting', hint: 'For console servers and older switches that drop characters when a config block is pasted at once. Also used by snippets and Send to many. Hosts and folders can have their own.', keywords: 'paste delay pacing slow serial', control: num('pasteLineDelayMs', 0, 5000, 50, 'ms') },
+    { section: 'snippets', label: 'Pause between characters', hint: 'Only for very slow consoles. 0 sends each line at once.', keywords: 'paste delay pacing character', control: num('pasteCharDelayMs', 0, 200, 1, 'ms') },
+
     // AI
     { section: 'ai', label: 'Terminal lines sent as context', hint: 'When “Include terminal output” is ticked in the AI chat. A selection is sent instead when there is one.', keywords: 'privacy context', control: num('aiContextLines', 10, 500, 10, 'lines') }
   ]
@@ -274,6 +287,8 @@ export function SettingsPage(p: Props) {
           <>
             {shown.length > 0 && <div className="set-group">{renderRows(shown)}</div>}
             {p.section === 'highlighting' && <CustomHighlights settings={s} onChange={set} />}
+            {p.section === 'snippets' && <SnippetsEditor settings={s} folders={p.folders} focus={p.focusSnippet} onChange={set} />}
+            {p.section === 'keyboard' && <ShortcutEditor settings={s} onChange={set} />}
             {p.section === 'credentials' && <Credentials credentials={p.credentials} onChanged={p.onCredentialsChanged} onDelete={p.onDeleteCredential} />}
             {p.section === 'ai' && <AgentTabs settings={s} onChange={set} />}
             {p.section === 'ai' && <AiProviders providers={p.providers} onChange={p.onProvidersChanged} onRemove={p.onRemoveProvider} />}
@@ -672,5 +687,161 @@ function CustomHighlights({ settings: s, onChange }: { settings: Settings; onCha
         <textarea className="hl-sample" rows={3} value={sample} onChange={(e) => setSample(e.target.value)} placeholder="Paste some output to try the rules on" spellCheck={false} />
       </div>
     </>
+  )
+}
+
+function SnippetsEditor({ settings: s, folders, focus, onChange }: { settings: Settings; folders: Folder[]; focus?: string; onChange: (p: Partial<Settings>) => void }) {
+  const list = s.snippets
+  const [open, setOpen] = useState<string | undefined>(focus?.startsWith('new') ? undefined : focus)
+  const byId = useMemo(() => new Map(folders.map((f) => [f.id, f])), [folders])
+  const sortedFolders = useMemo(() => folders.map((f) => ({ id: f.id, path: pathText(byId, f.id) })).sort((a, b) => a.path.localeCompare(b.path)), [folders, byId])
+  const put = (id: string, patch: Partial<Snippet>) => onChange({ snippets: list.map((x) => (x.id === id ? { ...x, ...patch } : x)) })
+  const add = () => {
+    const sn: Snippet = { id: 'sn-' + Math.random().toString(36).slice(2, 10), name: 'New snippet', text: '', button: true, enter: true }
+    onChange({ snippets: [...list, sn] })
+    setOpen(sn.id)
+  }
+  useEffect(() => {
+    if (focus?.startsWith('new')) add()
+    else if (focus) setOpen(focus)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focus])
+  const move = (i: number, d: number) => {
+    const j = i + d
+    if (j < 0 || j >= list.length) return
+    const next = [...list]
+    ;[next[i], next[j]] = [next[j], next[i]]
+    onChange({ snippets: next })
+  }
+  return (
+    <div className="set-group">
+      <div className="set-group-title">Snippets</div>
+      <p className="hint" style={{ margin: '0 16px 10px' }}>
+        Run one with Ctrl+Shift+S, a button, or the Send to many bar. Write variables as {'{{name}}'} or {'{{name:default}}'}: you’re asked for them before sending.
+        {' {{host}} {{address}} {{user}} {{folder}} {{date}} {{time}}'} are filled in for each tab.
+      </p>
+      {list.map((sn, i) => (
+        <div key={sn.id} className={'snippet-item' + (open === sn.id ? ' open' : '')}>
+          <div className="snippet-head" onClick={() => setOpen(open === sn.id ? undefined : sn.id)}>
+            <span className="snippet-name">{sn.name || 'Untitled'}</span>
+            <span className="muted mono snippet-first">{sn.text.split('\n')[0]}</span>
+            {sn.button && <span className="tag">{sn.folderId ? pathText(byId, sn.folderId) || 'Folder' : 'Button'}</span>}
+            <span className="spacer" />
+            <button className="icon-btn" title="Move up" onClick={(e) => (e.stopPropagation(), move(i, -1))}>
+              ↑
+            </button>
+            <button className="icon-btn" title="Move down" onClick={(e) => (e.stopPropagation(), move(i, 1))}>
+              ↓
+            </button>
+            <button className="icon-btn" title="Delete" onClick={(e) => (e.stopPropagation(), onChange({ snippets: list.filter((x) => x.id !== sn.id) }))}>
+              <Trash2 size={13} />
+            </button>
+          </div>
+          {open === sn.id && (
+            <div className="snippet-body">
+              <label>
+                Name
+                <input value={sn.name} autoFocus onChange={(e) => put(sn.id, { name: e.target.value })} />
+              </label>
+              <label>
+                Text
+                <textarea rows={Math.min(12, Math.max(3, sn.text.split('\n').length + 1))} spellCheck={false} className="mono" value={sn.text} onChange={(e) => put(sn.id, { text: e.target.value })} />
+              </label>
+              {askedVars(sn.text).length > 0 && <span className="hint">Asks for: {askedVars(sn.text).map((v) => v.name).join(', ')}</span>}
+              <div className="grid3">
+                <label className="check">
+                  <input type="checkbox" checked={!!sn.enter} onChange={(e) => put(sn.id, { enter: e.target.checked })} /> Press Enter at the end
+                </label>
+                <label className="check">
+                  <input type="checkbox" checked={!!sn.button} onChange={(e) => put(sn.id, { button: e.target.checked })} /> Show as a button
+                </label>
+                <label>
+                  Button shows for
+                  <select value={sn.folderId ?? ''} disabled={!sn.button} onChange={(e) => put(sn.id, { folderId: e.target.value || undefined })}>
+                    <option value="">Every host</option>
+                    {sortedFolders.map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {f.path}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+            </div>
+          )}
+        </div>
+      ))}
+      <button className="btn" onClick={add}>
+        <Plus size={13} /> Add a snippet
+      </button>
+    </div>
+  )
+}
+
+function ShortcutEditor({ settings: s, onChange }: { settings: Settings; onChange: (p: Partial<Settings>) => void }) {
+  const [rec, setRec] = useState<string>()
+  const clash = conflicts(s.shortcuts)
+  const setKey = (id: string, key: string | undefined) => {
+    const next = { ...s.shortcuts }
+    if (key === undefined || key === SHORTCUTS.find((x) => x.id === id)?.key) delete next[id]
+    else next[id] = key
+    onChange({ shortcuts: next })
+  }
+  useEffect(() => {
+    keyCapture.active = !!rec
+    if (!rec) return
+    const onKey = (e: KeyboardEvent) => {
+      e.preventDefault()
+      e.stopPropagation()
+      if (e.key === 'Escape') return setRec(undefined)
+      if (e.key === 'Backspace' || e.key === 'Delete') {
+        setKey(rec, '')
+        return setRec(undefined)
+      }
+      const c = comboOf(e)
+      if (!c) return
+      setKey(rec, c)
+      setRec(undefined)
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => {
+      keyCapture.active = false
+      window.removeEventListener('keydown', onKey, true)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rec])
+  return (
+    <div className="set-group">
+      {SHORTCUTS.map((a) => {
+        const k = keyFor(a.id, s.shortcuts)
+        return (
+          <div key={a.id} className="set-row">
+            <div className="set-label">
+              <span>{a.label}</span>
+              <span className="hint">
+                {a.scope === 'terminal' ? 'In a terminal. ' : ''}
+                {clash.has(a.id) && <span className="danger-text">Same keys as another shortcut. </span>}
+              </span>
+            </div>
+            <div className="set-control">
+              <button className={'kbd-btn' + (rec === a.id ? ' rec' : '')} onClick={() => setRec(rec === a.id ? undefined : a.id)} title="Click, then press the new keys. Backspace turns it off, Esc cancels.">
+                {rec === a.id ? 'Press keys…' : k || 'Off'}
+              </button>
+              {a.id in s.shortcuts && (
+                <button className="icon-btn" title={`Reset to ${a.key}`} onClick={() => setKey(a.id, undefined)}>
+                  <RotateCcw size={13} />
+                </button>
+              )}
+            </div>
+          </div>
+        )
+      })}
+      <div className="set-row">
+        <div className="set-label">
+          <span>Fixed</span>
+          <span className="hint">Ctrl+1 to Ctrl+9 go to a tab. Ctrl+Enter sends in the Send to many bar.</span>
+        </div>
+      </div>
+    </div>
   )
 }

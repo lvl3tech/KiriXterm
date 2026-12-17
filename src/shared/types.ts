@@ -1,4 +1,5 @@
 import type { AgentStatus, AiProvider, ChatMessage } from './ai'
+import type { Snippet } from './snippets'
 import type { HighlightRule } from './highlight'
 
 export interface ModelCheck {
@@ -126,10 +127,14 @@ export interface HostOptions {
   logDir?: string
   /** Keyword highlighting rule sets for this host, by id (see HIGHLIGHT_SETS). An empty list turns them off. */
   highlightSets?: string[]
+  /** Pause after each line of a multi-line paste or snippet, for devices that drop input. */
+  pasteLineDelayMs?: number
+  /** Pause after each character, for very slow consoles. */
+  pasteCharDelayMs?: number
 }
 
 /** Keys of HostOptions that change how the terminal looks, applied in the renderer. */
-export const TERMINAL_OPTION_KEYS = ['fontFamily', 'fontSize', 'lineHeight', 'cursorStyle', 'scrollback', 'highlightSets'] as const
+export const TERMINAL_OPTION_KEYS = ['fontFamily', 'fontSize', 'lineHeight', 'cursorStyle', 'scrollback', 'highlightSets', 'pasteLineDelayMs', 'pasteCharDelayMs'] as const
 
 /** A reusable login: a username plus a saved password, or a key file. */
 export interface Credential {
@@ -246,6 +251,13 @@ export interface Settings {
   highlight: boolean
   highlightSets: string[]
   customHighlights: HighlightRule[]
+  // Sending
+  pasteLineDelayMs: number
+  pasteCharDelayMs: number
+  snippets: Snippet[]
+  showButtonBar: boolean
+  /** Changed keyboard shortcuts by action id; an empty string turns one off. */
+  shortcuts: Record<string, string>
   // AI
   aiContextLines: number
   /** Agent tabs shown in the AI panel, in order. */
@@ -296,6 +308,16 @@ export const DEFAULT_SETTINGS: Settings = {
   highlight: true,
   highlightSets: ['aruba', 'cisco', 'common'],
   customHighlights: [],
+  pasteLineDelayMs: 0,
+  pasteCharDelayMs: 0,
+  snippets: [
+    { id: 'sn-aruba-nopage', name: 'No paging (Aruba)', text: 'no page', button: true, enter: true },
+    { id: 'sn-cisco-nopage', name: 'No paging (Cisco)', text: 'terminal length 0', button: true, enter: true },
+    { id: 'sn-int-brief', name: 'Interfaces', text: 'show interface brief', button: true, enter: true },
+    { id: 'sn-vlan-port', name: 'VLAN on a port', text: 'show vlan port {{port:1/1/1}} detail', button: false, enter: true }
+  ],
+  showButtonBar: true,
+  shortcuts: {},
   aiContextLines: 60,
   agentTabs: ['claude', 'codex'],
   customAgents: []
@@ -373,6 +395,8 @@ export interface KiriApi {
     onLog(cb: (sessionId: string, path: string | undefined) => void): () => void
     /** Opens Explorer at the log file (or the logs folder). */
     showLog(path?: string): void
+    /** Types text into a session, paced by the host's paste delays. */
+    sendText(sessionId: string, text: string): Promise<void>
   }
   sftp: {
     list(sessionId: string, dir: string): Promise<{ path: string; entries: RemoteEntry[] }>

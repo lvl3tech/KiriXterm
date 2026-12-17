@@ -36,6 +36,15 @@ Windows window buttons (with Snap Layouts). It also imports your saved sessions 
     words, IPs and MAC addresses. Add your own words or regular expressions with a live preview in Settings, Highlighting.
     Folders and hosts can pick Aruba only, Cisco only, or off.
   - **Find** in the scrollback with `Ctrl+Shift+H`, with a match count and highlight-all.
+  - **Send to many** (`Ctrl+Shift+M`, or the status bar): write commands once and send them to the checked tabs, with
+    All / None / Same folder pickers and a history (Up arrow). `{{host}}` becomes each tab's host name. **Live mirror**
+    sends every key typed in one checked tab to all of them; it asks first and the bar turns red while it's on.
+  - **Snippets** (`Ctrl+Shift+S`) with variables: `{{name}}` or `{{name:default}}` are asked for before sending;
+    `{{host}} {{address}} {{user}} {{folder}} {{date}} {{time}}` are filled in per tab. A snippet can be a **button** in the
+    button bar under the terminal, for every host or only for one folder (right-click a button to edit it).
+  - **Paste pacing**: a pause after each line (and optionally each character) for console servers and older switches that
+    drop characters, set globally, per folder or per host. Used by paste, snippets and Send to many.
+- **Keyboard shortcuts** can be changed in Settings, Keyboard shortcuts, with a warning when two clash.
 - **Saved hosts in nested folders** (imported paths like `Team 2 / Site / IDFS` become a real tree), with drag and drop,
   folder colours and login defaults, favorites, recent hosts, search, and a breadcrumb in the status bar showing where the
   current host lives. Hosts imported by older versions are converted automatically.
@@ -77,7 +86,7 @@ Windows window buttons (with Snap Layouts). It also imports your saved sessions 
 ## Not yet
 
 Port forwarding, more than two panes, SFTP rename/delete, jump hosts (imported but not used yet), RDP and VNC connections
-(imported and shown, but can't connect yet), send to many sessions, snippets, logon
+(imported and shown, but can't connect yet), logon
 scripts, keychain, sync, Termius import, auto-update, code signing.
 
 ## Get the installer

@@ -1,4 +1,4 @@
-import { AppWindow, Bot, ChevronDown, ChevronRight, Columns2, FileText, FolderTree, KeyRound, Moon, PanelLeft, Plus, Search, Settings as SettingsIcon, Sun, X, Zap } from 'lucide-react'
+import { AppWindow, Bot, ChevronDown, ChevronRight, Columns2, FileText, Megaphone, FolderTree, KeyRound, Moon, PanelLeft, Plus, Search, Settings as SettingsIcon, Sun, X, Zap } from 'lucide-react'
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { AiProvider } from '@shared/ai'
 import { DEFAULT_SERIAL, DEFAULT_SETTINGS, type Credential, type Folder, type Host, type ExportScope, type SessionStatus, type Settings, type ShellProfile, type TrashEntry } from '@shared/types'
@@ -13,7 +13,10 @@ import { SftpPanel } from './components/SftpPanel'
 import { Sidebar } from './components/Sidebar'
 import { TerminalView, type TabSpec } from './components/TerminalView'
 import { ConfirmDialog, ContextMenu, errText, Resizer, type ConfirmOptions, type ConfirmResult, type MenuItem } from './components/ui'
-import { handedOff, terminals } from './terminals'
+import { handedOff, sendToTab, terminals } from './terminals'
+import { ButtonBar, CommandBar, SnippetPicker, VarDialog, type PendingSend, type SendTarget } from './components/Send'
+import { askedVars, buttonsFor, fillSnippet, toKeystrokes, type Snippet, type SnippetContext } from '@shared/snippets'
+import { actionFor, keyCapture } from '@shared/shortcuts'
 import { pathTo } from './tree'
 
 const k = window.kiri
@@ -48,6 +51,10 @@ export function App() {
   const [status, setStatus] = useState<Record<string, SessionStatus>>({})
   const [sizes, setSizes] = useState<Record<string, string>>({})
   const [logs, setLogs] = useState<Record<string, string | undefined>>({})
+  const [commandBar, setCommandBar] = useState(false)
+  const [snipFor, setSnipFor] = useState<string>()
+  const [pending, setPending] = useState<PendingSend>()
+  const [focusSnippet, setFocusSnippet] = useState<string>()
   const [editing, setEditing] = useState<{ host?: Host; folderId?: string }>()
   const [editingFolder, setEditingFolder] = useState<{ folder?: Folder; parentId?: string }>()
   const [importing, setImporting] = useState(false)
@@ -144,6 +151,35 @@ export function App() {
   const focusedHost = focusedTab?.kind === 'host' ? hosts.find((h) => h.id === focusedTab.target) : undefined
 
   const defaultShell = shells.find((s) => s.id === settings.defaultShell) ?? shells[0]
+
+  // Sending text and snippets to one or many tabs.
+  const hostOfTab = (id: string) => {
+    const t = tabs.find((x) => x.id === id)
+    return t?.kind === 'host' ? hosts.find((h) => h.id === t.target) : undefined
+  }
+  const ctxFor = (id: string): SnippetContext => {
+    const h = hostOfTab(id)
+    if (!h) return { host: tabs.find((x) => x.id === id)?.title }
+    return { host: h.name, address: h.host, user: h.username, protocol: h.protocol, folder: pathTo(byId, h.folderId).map((f) => f.name).join('/') }
+  }
+  const deliver = (p: PendingSend, answers: Record<string, string> = {}) => {
+    for (const id of p.tabIds)
+      sendToTab(id, toKeystrokes(fillSnippet(p.text, ctxFor(id), answers), p.enter)).catch(() => flash(`Couldn’t send to ${tabs.find((t) => t.id === id)?.title ?? 'a tab'}: not connected.`))
+    if (p.tabIds.length === 1) terminals.get(p.tabIds[0])?.term.focus()
+  }
+  const startSend = (p: PendingSend) => (askedVars(p.text).length ? setPending(p) : deliver(p))
+  const runSnippet = (s: Snippet, tabId: string) => startSend({ title: s.name, text: s.text, enter: !!s.enter, tabIds: [tabId] })
+  const editSnippets = (id?: string) => {
+    setFocusSnippet(id)
+    openSettings('snippets')
+  }
+  const sendTargets: SendTarget[] = tabs
+    .filter((t) => t.kind === 'host' || t.kind === 'local')
+    .map((t) => {
+      const h = hostOfTab(t.id)
+      const path = h ? pathTo(byId, h.folderId) : []
+      return { id: t.id, title: t.title, host: !!h, folders: path.map((f) => f.id), folderName: path.map((f) => f.name).join(' / ') || undefined }
+    })
 
   const openTab = useCallback((t: Omit<TabSpec, 'id'>) => {
     const id = `tab-${++tabSeq}`
@@ -361,46 +397,43 @@ export function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const key = e.key.toLowerCase()
-      if (confirmState) return
-      if (e.ctrlKey && !e.shiftKey && key === 'k') {
+      if (confirmState || keyCapture.active) return
+      const act = actionFor(e, settings.shortcuts, 'app')
+      const step = (d: number) => {
+        const i = tabs.findIndex((t) => t.id === (focused ?? active))
+        if (tabs.length) selectTab(tabs[(i + d + tabs.length) % tabs.length].id)
+      }
+      const run: Record<string, () => void> = {
+        palette: () => setPalette(true),
+        settings: () => setSettingsOpen((v) => (v ? undefined : settingsSection)),
+        newShell: () => defaultShell && openShell(defaultShell),
+        closeTab: () => {
+          const id = focused ?? active
+          if (id) closeTab(id)
+        },
+        nextTab: () => step(1),
+        prevTab: () => step(-1),
+        split: () => splitRight(),
+        ai: () => setAi((v) => !v),
+        sftp: () => setSftp((v) => !v),
+        commandBar: () => setCommandBar((v) => !v)
+      }
+      if (act && run[act]) {
         e.preventDefault()
-        setPalette(true)
-      } else if (e.ctrlKey && !e.shiftKey && e.key === ',') {
-        e.preventDefault()
-        setSettingsOpen((v) => (v ? undefined : settingsSection))
-      } else if (e.ctrlKey && e.shiftKey && key === 't') {
-        e.preventDefault()
-        if (defaultShell) openShell(defaultShell)
-      } else if (e.ctrlKey && e.shiftKey && key === 'w') {
-        e.preventDefault()
-        const id = focused ?? active
-        if (id) closeTab(id)
-      } else if (e.ctrlKey && e.shiftKey && key === 'd') {
-        e.preventDefault()
-        splitRight()
-      } else if (e.ctrlKey && e.shiftKey && key === 'a') {
-        e.preventDefault()
-        setAi((v) => !v)
-      } else if (e.ctrlKey && e.shiftKey && key === 'f') {
-        e.preventDefault()
-        setSftp((v) => !v)
+        e.stopPropagation()
+        run[act]()
       } else if (e.ctrlKey && !e.shiftKey && !e.altKey && /^[1-9]$/.test(e.key) && tabs.length) {
         // Ctrl+1..8 go to that tab, Ctrl+9 to the last one.
         e.preventDefault()
         const n = Number(e.key)
         const t = n === 9 ? tabs[tabs.length - 1] : tabs[n - 1]
         if (t) selectTab(t.id)
-      } else if (e.ctrlKey && e.key === 'Tab' && tabs.length) {
-        e.preventDefault()
-        const i = tabs.findIndex((t) => t.id === (focused ?? active))
-        selectTab(tabs[(i + (e.shiftKey ? -1 : 1) + tabs.length) % tabs.length].id)
       }
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tabs, active, split, focused, shells, defaultShell, confirmState, settingsSection, status, settings.confirmCloseConnected])
+  }, [tabs, active, split, focused, shells, defaultShell, confirmState, settingsSection, status, settings.confirmCloseConnected, settings.shortcuts])
 
   // Which hosts have a live tab, for the sidebar status pills.
   const live = useMemo(() => {
@@ -651,6 +684,15 @@ export function App() {
                 onStatus={(id, s) => setStatus((m) => ({ ...m, [id]: s }))}
                 onFocus={setFocused}
                 onLog={(id, p) => setLogs((m) => (m[id] === p ? m : { ...m, [id]: p }))}
+                onSnippets={(id) => setSnipFor(id)}
+                footer={(() => {
+                  const h = hostOfTab(t.id)
+                  if (!h || !settings.showButtonBar) return undefined
+                  const buttons = buttonsFor(settings.snippets, pathTo(byId, h.folderId).map((f) => f.id))
+                  return buttons.length ? (
+                    <ButtonBar buttons={buttons} onRun={(b) => runSnippet(b, t.id)} onAdd={() => editSnippets('new:' + Date.now())} onEdit={(b) => editSnippets(b.id)} />
+                  ) : undefined
+                })()}
                 onSize={(id, c, r) => setSizes((m) => (m[id] === `${c}×${r}` ? m : { ...m, [id]: `${c}×${r}` }))}
                 header={
                   split ? (
@@ -681,6 +723,25 @@ export function App() {
               />
             }
             onClose={() => setSftp(false)}
+          />
+        )}
+
+        {commandBar && (
+          <CommandBar
+            targets={sendTargets}
+            status={status}
+            focusedId={focusedTab?.id}
+            snippets={settings.snippets}
+            onSend={(text, enter, tabIds, title) => startSend({ title, text, enter, tabIds })}
+            confirmMirror={(n) =>
+              ask({
+                title: `Mirror your typing to ${n} tabs?`,
+                body: 'Every key you type in one of the checked tabs, Enter included, goes to all of them at once. A typo runs everywhere. The command bar turns red while this is on.',
+                confirmLabel: 'Turn on live mirror',
+                danger: true
+              }).then((r) => r.ok)
+            }
+            onClose={() => setCommandBar(false)}
           />
         )}
 
@@ -747,6 +808,9 @@ export function App() {
             )}
             {focusedTab && sizes[focusedTab.id] && <span>{sizes[focusedTab.id]}</span>}
             <span className="spacer" />
+            <button className={commandBar ? 'on' : ''} onClick={() => setCommandBar((v) => !v)} title="Send commands to several tabs at once (Ctrl+Shift+M)">
+              <Megaphone size={13} /> Send to many
+            </button>
             <button className={split ? 'on' : ''} disabled={!active} onClick={splitRight} title="Split right (Ctrl+Shift+D)">
               <Columns2 size={13} /> Split
             </button>
@@ -780,13 +844,18 @@ export function App() {
           section={settingsSection}
           onSection={setSettingsSection}
           onChange={updateSettings}
+          folders={folders}
+          focusSnippet={focusSnippet}
           onCredentialsChanged={reloadCredentials}
           onProvidersChanged={reloadProviders}
           onDeleteCredential={deleteCredential}
           onRemoveProvider={removeProvider}
           trashVersion={trashVersion}
           onRestored={reloadAll}
-          onClose={() => setSettingsOpen(undefined)}
+          onClose={() => {
+            setSettingsOpen(undefined)
+            setFocusSnippet(undefined)
+          }}
         />
       )}
 
@@ -830,6 +899,30 @@ export function App() {
             setImporting(false)
             reloadLibrary()
             flash(`Imported ${plural(n, 'host')}`)
+          }}
+        />
+      )}
+      {snipFor && (
+        <SnippetPicker
+          snippets={settings.snippets}
+          onRun={(sn) => runSnippet(sn, snipFor)}
+          onEdit={() => editSnippets()}
+          onClose={() => {
+            terminals.get(snipFor)?.term.focus()
+            setSnipFor(undefined)
+          }}
+        />
+      )}
+      {pending && (
+        <VarDialog
+          pending={pending}
+          onSend={(answers) => {
+            deliver(pending, answers)
+            setPending(undefined)
+          }}
+          onCancel={() => {
+            if (pending.tabIds.length === 1) terminals.get(pending.tabIds[0])?.term.focus()
+            setPending(undefined)
           }}
         />
       )}

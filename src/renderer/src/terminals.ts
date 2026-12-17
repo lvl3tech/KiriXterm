@@ -16,8 +16,23 @@ export const terminals = new Map<
     toggleLog?: () => void
     /** Opens the find bar. */
     openFind?: () => void
+    /** Opens the snippet picker for this tab. */
+    openSnippets?: () => void
   }
 >()
+
+/**
+ * Live mirror ("send keystrokes to many"): while on, typing in any target tab is also sent to the
+ * other targets. Off by default, and the command bar shows a warning while it is on.
+ */
+export const mirror = { on: false, targets: new Set<string>() }
+
+/** Sends text to a tab's session, paced by the host's paste delays. */
+export function sendToTab(tabId: string, text: string): Promise<void> {
+  const t = terminals.get(tabId)
+  if (!t?.sessionId) return Promise.reject(new Error('Not connected'))
+  return window.kiri.session.sendText(t.sessionId, text)
+}
 
 /** Tabs moving to another window: closing them here must not end their session. */
 export const handedOff = new Set<string>()
