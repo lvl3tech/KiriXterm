@@ -11,7 +11,7 @@
     "preview": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
-    "dist:win": "electron-vite build && electron-builder --win --publish never",
+    "dist:win": "electron-vite build && electron-builder --win --x64 --arm64 --publish never",
     "predev": "node -e \"require('electron')\"",
     "prepreview": "node -e \"require('electron')\""
   },
