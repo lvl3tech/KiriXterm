@@ -51,6 +51,15 @@ export function readContext(tabId: string | undefined, lines = 60): string {
   return out.join('\n').trimEnd()
 }
 
+/** Asks the AI chat about a tab's selection or recent output (the AI panel opens and sends it). */
+export function askAiAbout(tabId: string | undefined, label: string, lines = 60) {
+  const out = readContext(tabId, lines)
+  if (!out.trim()) return false
+  const prompt = `Explain this output from ${label}. Point out errors, interfaces or neighbors that are down, and anything unusual. If something needs checking, suggest the next command (don't run anything).`
+  window.dispatchEvent(new CustomEvent('kiri:ask', { detail: { prompt, output: out, tabId } }))
+  return true
+}
+
 /** Types text into the terminal without pressing Enter: the user reviews and runs it. */
 export function insertIntoTerminal(tabId: string | undefined, text: string) {
   const t = tabId ? terminals.get(tabId) : undefined

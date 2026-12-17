@@ -235,6 +235,31 @@ export interface Workspace {
   splitIndex?: number
 }
 
+export interface BackupInfo {
+  file: string
+  name: string
+  at: number
+  bytes: number
+  auto: boolean
+}
+
+export interface UpdateInfo {
+  checked: number
+  current: string
+  latest?: { version: string; url: string; prerelease: boolean; notes: string }
+  error?: string
+}
+
+/** A command an AI agent proposed through MCP. It is only inserted if the user clicks Insert. */
+export interface McpSuggestion {
+  id: string
+  sessionId: string
+  command: string
+  reason?: string
+  agent: string
+  host?: string
+}
+
 export interface Settings {
   // Appearance
   theme: 'system' | 'light' | 'dark'
@@ -261,6 +286,19 @@ export interface Settings {
   dropDownHeight: number
   /** Saved sets of tabs to open together. */
   workspaces: Workspace[]
+  // Privacy and data
+  /** Lock KiriXterm (Windows Hello to unlock) after this many idle minutes. 0 turns it off. */
+  idleLockMinutes: number
+  /** Lock KiriXterm when Windows locks (Win+L). */
+  lockWithWindows: boolean
+  /** Copy the data file to the backups folder once a day. */
+  autoBackup: boolean
+  /** How many automatic backups to keep. */
+  backupKeep: number
+  /** Which releases to tell you about. */
+  updateChannel: 'stable' | 'beta' | 'off'
+  /** Let AI agents (Claude Code, Codex…) see tabs and suggest commands through a local MCP server. */
+  mcpServer: boolean
   // Hosts
   hostSort: 'name' | 'recent' | 'manual'
   // Terminal
@@ -332,6 +370,12 @@ export const DEFAULT_SETTINGS: Settings = {
   dropDown: false,
   dropDownHeight: 50,
   workspaces: [],
+  idleLockMinutes: 0,
+  lockWithWindows: false,
+  autoBackup: true,
+  backupKeep: 10,
+  updateChannel: 'stable',
+  mcpServer: false,
   vibrancy: 'none',
   hostSort: 'name',
   fontFamily: '"Cascadia Code", "JetBrains Mono", Consolas, monospace',
@@ -499,6 +543,33 @@ export interface KiriApi {
     onConnectHost(cb: (hostId: string) => void): () => void
     /** A message for the user from the main process (e.g. the hotkey is taken). */
     onNotice(cb: (message: string) => void): () => void
+  }
+  lock: {
+    state(): Promise<boolean>
+    now(): Promise<void>
+    unlock(): Promise<{ ok: boolean; reason?: string }>
+    available(): Promise<{ ok: boolean; reason?: string }>
+    onChanged(cb: (locked: boolean) => void): () => void
+  }
+  backup: {
+    list(): Promise<BackupInfo[]>
+    now(): Promise<string>
+    saveAs(): Promise<string | undefined>
+    pick(): Promise<{ file: string; hosts: number; folders: number } | undefined>
+    inspect(file: string): Promise<{ hosts: number; folders: number }>
+    /** Returns the safety copy of the data that was replaced. */
+    restore(file: string): Promise<string>
+    reveal(file?: string): Promise<void>
+  }
+  updates: {
+    check(): Promise<UpdateInfo | undefined>
+    last(): Promise<UpdateInfo | undefined>
+    onAvailable(cb: (u: UpdateInfo) => void): () => void
+  }
+  mcp: {
+    status(): Promise<{ running: boolean; url: string }>
+    setupCommand(client: 'claude' | 'codex'): Promise<string>
+    onSuggest(cb: (s: McpSuggestion) => void): () => void
   }
   window: {
     minimize(): void
