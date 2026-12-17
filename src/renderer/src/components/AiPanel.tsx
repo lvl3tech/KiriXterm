@@ -11,10 +11,11 @@ interface Props {
   settings: Settings
   providers: AiProvider[]
   onOpenSettings: () => void
+  onSettings: (p: Partial<Settings>) => void
   onClose: () => void
 }
 
-export function AiPanel({ activeTabId, dark, settings, providers, onOpenSettings, onClose }: Props) {
+export function AiPanel({ activeTabId, dark, settings, providers, onOpenSettings, onSettings, onClose }: Props) {
   const [view, setView] = useState<string>(() => localStorage.getItem('ai.view') ?? 'chat')
   const agents = settings.agentTabs.map((id) => CLI_AGENTS.find((a) => a.id === id) ?? settings.customAgents.find((a) => a.id === id)).filter((a): a is CliAgent => !!a)
   const current = view === 'chat' || agents.some((a) => a.id === view) ? view : 'chat'
@@ -63,7 +64,7 @@ export function AiPanel({ activeTabId, dark, settings, providers, onOpenSettings
           .filter((a) => visited.has(a.id) || current === a.id)
           .map((a) => (
             <div key={a.id} className="ai-agent" style={{ display: current === a.id ? 'flex' : 'none' }}>
-              <AgentView agent={a} active={current === a.id} dark={dark} settings={settings} />
+              <AgentView agent={a} active={current === a.id} dark={dark} settings={settings} onSettings={onSettings} />
             </div>
           ))}
       </div>
@@ -71,16 +72,26 @@ export function AiPanel({ activeTabId, dark, settings, providers, onOpenSettings
   )
 }
 
-type AgentState = { step: 'checking' } | { step: 'missing'; npm: boolean } | { step: 'installing'; run: number } | { step: 'running'; run: number }
+type AgentState = { step: 'checking' } | { step: 'missing'; npm: boolean } | { step: 'installing'; run: number } | { step: 'running'; run: number } | { step: 'connect' }
 
 /** Checks whether the agent is installed; offers to install it; runs it once it is. */
-function AgentView({ agent, active, dark, settings }: { agent: CliAgent; active: boolean; dark: boolean; settings: Settings }) {
+function AgentView({ agent, active, dark, settings, onSettings }: { agent: CliAgent; active: boolean; dark: boolean; settings: Settings; onSettings: (p: Partial<Settings>) => void }) {
   const [state, setState] = useState<AgentState>({ step: 'checking' })
   const [installFailed, setInstallFailed] = useState(false)
+  // Claude Code and Codex can use KiriXterm's local MCP server; ask once before turning it on.
+  const offerConnect = !settings.mcpServer && (agent.id === 'claude' || agent.id === 'codex') && localStorage.getItem('ai.mcpAsked') !== '1'
+  const connect = async (yes: boolean) => {
+    localStorage.setItem('ai.mcpAsked', '1')
+    if (yes) {
+      onSettings({ mcpServer: true })
+      for (let i = 0; i < 20 && !(await window.kiri.mcp.status()).running; i++) await new Promise((r) => setTimeout(r, 150))
+    }
+    setState({ step: 'running', run: Date.now() })
+  }
   const check = async (launch = true) => {
     setState({ step: 'checking' })
     const s = await window.kiri.ai.agentStatus(agent.id)
-    if (s.installed && launch) setState({ step: 'running', run: Date.now() })
+    if (s.installed && launch) setState(offerConnect ? { step: 'connect' } : { step: 'running', run: Date.now() })
     else setState({ step: 'missing', npm: s.npm })
     return s.installed
   }
@@ -94,6 +105,27 @@ function AgentView({ agent, active, dark, settings }: { agent: CliAgent; active:
     return (
       <div className="agent-card">
         <Loader2 size={18} className="spin" /> Checking for {agent.name}…
+      </div>
+    )
+
+  if (state.step === 'connect')
+    return (
+      <div className="agent-card">
+        <Bot size={26} />
+        <h3>Let {agent.name} see KiriXterm?</h3>
+        <p>
+          Without this, {agent.name} only knows about its own folder and has no idea your switches and sessions exist. Turning it on starts a private server on this PC. {agent.name} can then list your open tabs and
+          saved hosts, read a tab's recent output when it asks, and suggest a command that you approve. It can't run anything in your tabs, and it never sees saved passwords or keys.
+        </p>
+        <div className="agent-actions">
+          <button className="btn primary" onClick={() => connect(true)}>
+            Connect {agent.name} to KiriXterm
+          </button>
+          <button className="btn" onClick={() => connect(false)}>
+            Start without
+          </button>
+        </div>
+        <p className="hint">You can change this later in Settings › Privacy &amp; data › MCP server.</p>
       </div>
     )
 
