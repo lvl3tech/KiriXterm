@@ -43,7 +43,7 @@ ships prebuilt Windows binaries.
 ```powershell
 npm.cmd install        # in PowerShell use npm.cmd, or allow scripts once with:
                        #   Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
-npm.cmd run dev        # starts the app with hot reload
+npm.cmd run dev        # first run downloads Electron (~100 MB), then starts the app
 npm.cmd test           # importer tests
 npm.cmd run dist:win   # builds dist\KiriXterm-Setup-0.1.0.exe
 ```
