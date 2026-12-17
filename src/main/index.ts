@@ -25,6 +25,7 @@ import { desktop } from './desktop'
 import { lock } from './lock'
 import { autoBackup, backupNow, listBackups, readBackup, restoreBackup } from './backup'
 import { McpServer } from './mcp'
+import { agentLaunch } from './agentLaunch'
 import { checkForUpdate, type UpdateInfo } from './updates'
 
 let win: BrowserWindow | undefined
@@ -70,19 +71,6 @@ const mcp = new McpServer({
 async function applyMcp(on: boolean) {
   if (on && !mcp.running) await mcp.start().catch(() => undefined)
   if (!on && mcp.running) mcp.stop()
-}
-
-/** Agent command line and environment, wired to the MCP server when it is on. The token goes in the environment, not on disk. */
-function agentLaunch(agentId: string, command: string): { command: string; env?: Record<string, string> } {
-  if (!mcp.running) return { command }
-  const env = { KIRIXTERM_MCP_TOKEN: mcp.bearer }
-  if (agentId === 'claude') {
-    const cfg = join(store.dataDir(), 'mcp-kirixterm.json')
-    writeFileSync(cfg, JSON.stringify({ mcpServers: { kirixterm: { type: 'http', url: mcp.url, headers: { Authorization: 'Bearer ${KIRIXTERM_MCP_TOKEN}' } } } }, null, 2))
-    return { command: `${command} --mcp-config "${cfg}"`, env }
-  }
-  if (agentId === 'codex') return { command: `${command} -c mcp_servers.kirixterm.url=${mcp.url} -c mcp_servers.kirixterm.bearer_token_env_var=KIRIXTERM_MCP_TOKEN`, env }
-  return { command, env }
 }
 
 async function runUpdateCheck(force = false): Promise<UpdateInfo | undefined> {
@@ -638,7 +626,7 @@ function registerIpcRest() {
     const agent = findAgent(agentId)
     if (!agent) throw new Error('Unknown agent')
     // npm installs CLIs as .cmd shims on Windows, so start them through cmd.exe.
-    const run = agentLaunch(agent.id, agent.command)
+    const run = agentLaunch(agent.id, agent.command, { mcp, dataDir: store.dataDir() })
     return openLocal(e.sender, shellFor(agent.id, agent.name, run.command, true), cols, rows, run.env)
   })
   ipcMain.handle('ai:agentStatus', (_e, agentId: string) => agentStatus(agentId))
