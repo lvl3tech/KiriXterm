@@ -1,7 +1,13 @@
 import type { Terminal } from '@xterm/xterm'
 
 /** Live xterm instances by tab id, so the AI panel can read output and insert commands. */
-export const terminals = new Map<string, { term: Terminal; sessionId?: string; paste?: (text: string) => void }>()
+export const terminals = new Map<
+  string,
+  { term: Terminal; sessionId?: string; paste?: (text: string) => void; serialize?: () => string }
+>()
+
+/** Tabs moving to another window: closing them here must not end their session. */
+export const handedOff = new Set<string>()
 
 export function readContext(tabId: string | undefined, lines = 60): string {
   const t = tabId ? terminals.get(tabId) : undefined

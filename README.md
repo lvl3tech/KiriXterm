@@ -30,12 +30,19 @@ Windows window buttons (with Snap Layouts). It also imports your saved sessions 
     `ANTHROPIC_API_KEY`) can be imported with one click.
     It can include the terminal selection or recent output, and every code block has **Insert** (types it into the active terminal
     without pressing Enter) and **Copy**. Nothing runs by itself. API keys are DPAPI-encrypted.
-  - **Claude Code** and **Codex CLI** tabs run those agents in an embedded terminal (install them with npm first).
+    Errors say what to do, for example "this account has no credits" with a link to the provider's billing page.
+  - **Agent tabs** run Claude Code, Codex CLI, Gemini CLI, Qwen Code or your own command in an embedded terminal. If an agent
+    isn't installed, the tab shows an Install button (runs `npm install -g …` where you can watch it) instead of an error.
+    Pick which agents get a tab in Settings › AI.
 - **SFTP panel** (`Ctrl+Shift+F`) on the focused SSH tab's connection: browse, double-click to download, Upload button or
   drag files from Explorer, new folder.
 - **Status bar** with connection count, the focused session's address and terminal size, and Split / SFTP / AI toggles.
 - **Quick connect** palette (`Ctrl+K`, searches folder names too), new local tab (`Ctrl+Shift+T`), close tab (`Ctrl+Shift+W`
   or middle-click), next tab (`Ctrl+Tab`), jump to tab (`Ctrl+1`…`Ctrl+9`), a list of all tabs, and mouse-wheel tab scrolling.
+- **Resizable layout**: drag the edges of the sidebar, AI panel, split panes and SFTP panel. Sizes are remembered;
+  double-click an edge to reset it.
+- **Tabs in their own window**: drag a tab out of the window, or right-click it › Move to new window. The connection stays
+  up, with its scrollback. "Move back" returns it to the main window. Drag tabs along the strip to reorder them.
 
 ## Not yet
 

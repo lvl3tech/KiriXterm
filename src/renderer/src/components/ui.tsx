@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 
 export interface ConfirmOptions {
   title: string
@@ -107,3 +107,53 @@ export function ContextMenu({ x, y, items, onClose }: { x: number; y: number; it
 
 /** Strips Electron's "Error invoking remote method" prefix. */
 export const errText = (e: unknown) => String((e as Error)?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
+
+/**
+ * A drag handle. Reports the pointer's movement since the drag began; `onEnd` fires on release.
+ * Double-click resets (if onReset is given).
+ */
+export function Resizer({
+  axis,
+  className,
+  onDrag,
+  onEnd,
+  onReset,
+  title,
+  style
+}: {
+  axis: 'x' | 'y'
+  className?: string
+  style?: CSSProperties
+  onDrag: (delta: number) => void
+  onEnd?: () => void
+  onReset?: () => void
+  title?: string
+}) {
+  return (
+    <div
+      className={`resizer ${axis} ${className ?? ''}`}
+      style={style}
+      title={title ?? 'Drag to resize, double-click to reset'}
+      onDoubleClick={onReset}
+      onPointerDown={(e) => {
+        if (e.button !== 0) return
+        e.preventDefault()
+        const el = e.currentTarget
+        el.setPointerCapture(e.pointerId)
+        const start = axis === 'x' ? e.clientX : e.clientY
+        document.body.classList.add(axis === 'x' ? 'resizing-x' : 'resizing-y')
+        const move = (ev: PointerEvent) => onDrag((axis === 'x' ? ev.clientX : ev.clientY) - start)
+        const up = () => {
+          el.removeEventListener('pointermove', move)
+          el.removeEventListener('pointerup', up)
+          el.removeEventListener('pointercancel', up)
+          document.body.classList.remove('resizing-x', 'resizing-y')
+          onEnd?.()
+        }
+        el.addEventListener('pointermove', move)
+        el.addEventListener('pointerup', up)
+        el.addEventListener('pointercancel', up)
+      }}
+    />
+  )
+}

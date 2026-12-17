@@ -2,6 +2,22 @@ import Anthropic from '@anthropic-ai/sdk'
 import type { WebContents } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { SYSTEM_PROMPT, type AiProvider, type ChatMessage } from '@shared/ai'
+import { friendlyAiError, friendlyNetworkError, type FriendlyError } from './aiErrors'
+
+/** An error that already carries a plain-language message for the user. */
+export class AiError extends Error {
+  constructor(public friendly: FriendlyError) {
+    super(friendly.message)
+  }
+}
+
+/** Converts SDK, HTTP and network errors into an AiError. */
+export function toAiError(p: AiProvider, e: unknown): AiError {
+  if (e instanceof AiError) return e
+  const err = e as Error & { status?: number; error?: unknown; cause?: { code?: string } }
+  if (typeof err.status === 'number') return new AiError(friendlyAiError(p, err.status, JSON.stringify(err.error ?? { message: err.message })))
+  return new AiError(friendlyNetworkError(p, err))
+}
 
 const running = new Map<string, AbortController>()
 
@@ -18,7 +34,11 @@ export function startChat(wc: WebContents, provider: AiProvider, apiKey: string 
   const job = provider.kind === 'anthropic' ? anthropicChat(provider, apiKey, messages, ctrl, (t) => send('ai:chunk', t)) : openAiChat(provider, apiKey, messages, ctrl, (t) => send('ai:chunk', t))
   job
     .then(() => send('ai:done'))
-    .catch((e: Error) => send('ai:error', ctrl.signal.aborted ? 'Stopped.' : e.message))
+    .catch((e: Error) => {
+      if (ctrl.signal.aborted) return send('ai:error', 'Stopped.')
+      const f = toAiError(provider, e).friendly
+      send('ai:error', f.message, f.link)
+    })
     .finally(() => running.delete(id))
   return id
 }
@@ -61,7 +81,7 @@ async function openAiChat(p: AiProvider, apiKey: string | undefined, messages: C
     headers: { 'Content-Type': 'application/json', ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) },
     body: JSON.stringify({ model: p.model, stream: true, messages: [{ role: 'system', content: SYSTEM_PROMPT }, ...messages] })
   })
-  if (!res.ok || !res.body) throw new Error(`${p.name} returned ${res.status}: ${(await res.text()).slice(0, 300)}`)
+  if (!res.ok || !res.body) throw new AiError(friendlyAiError(p, res.status, await res.text()))
   const reader = res.body.getReader()
   const dec = new TextDecoder()
   let buf = ''

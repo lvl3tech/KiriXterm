@@ -19,11 +19,34 @@ interface Session {
 
 const sessions = new Map<string, Session>()
 
+/**
+ * Which window a session talks to. A tab moved to another window keeps its session:
+ * while it is between windows (owner unset) output is held here, then handed over.
+ */
+interface Owner {
+  wc?: WebContents
+  /** Kept apart from wc: a closed window's WebContents can no longer be asked for its id. */
+  wcId?: number
+  held: string[]
+  status: SessionStatus
+  message?: string
+}
+const owners = new Map<string, Owner>()
+
 function emitter(wc: WebContents, id: string) {
+  const o: Owner = { wc, wcId: wc.id, held: [], status: 'connecting' }
+  owners.set(id, o)
+  const send = (channel: string, ...args: unknown[]) => {
+    if (o.wc && !o.wc.isDestroyed()) o.wc.send(channel, id, ...args)
+  }
   return {
-    data: (d: string) => !wc.isDestroyed() && wc.send('session:data', id, d),
-    status: (s: SessionStatus, m?: string) => !wc.isDestroyed() && wc.send('session:status', id, s, m),
-    prompt: (p: string, echo: boolean) => !wc.isDestroyed() && wc.send('session:prompt', id, p, echo)
+    data: (d: string) => (o.wc ? send('session:data', d) : o.held.push(d)),
+    status: (s: SessionStatus, m?: string) => {
+      o.status = s
+      o.message = m
+      send('session:status', s, m)
+    },
+    prompt: (p: string, echo: boolean) => (o.wc ? send('session:prompt', p, echo) : o.held.push('\r\n' + p))
   }
 }
 
@@ -44,6 +67,7 @@ export async function openLocal(wc: WebContents, profile: ShellProfile, cols: nu
   proc.onExit(({ exitCode }) => {
     emit.status('closed', `Process exited with code ${exitCode}`)
     sessions.delete(id)
+    owners.delete(id)
   })
   sessions.set(id, {
     write: (d) => proc.write(d),
@@ -204,6 +228,7 @@ export function openSsh(wc: WebContents, host: Host, login: SshLogin, opts: SshO
   conn.on('close', () => {
     emit.status('closed')
     sessions.delete(id)
+    owners.delete(id)
   })
 
   emit.status('connecting', `Connecting to ${host.username ? host.username + '@' : ''}${host.host}:${cfg.port}`)
@@ -216,7 +241,33 @@ export const sessionOps = {
   resize: (id: string, c: number, r: number) => sessions.get(id)?.resize(c, r),
   close: (id: string) => sessions.get(id)?.close(),
   answer: (id: string, t: string) => sessions.get(id)?.answer?.(t),
-  closeAll: () => sessions.forEach((s) => s.close())
+  closeAll: () => sessions.forEach((s) => s.close()),
+  exists: (id: string) => sessions.has(id),
+  /** The window a session currently reports to. */
+  ownerOf: (id: string) => owners.get(id)?.wc,
+  /** Stop sending to the current window; output is held until adopt(). */
+  release: (id: string) => {
+    const o = owners.get(id)
+    if (o) {
+      o.wc = undefined
+      o.wcId = undefined
+    }
+  },
+  /** Bind a session to a new window and return what it missed. */
+  adopt: (id: string, wc: WebContents) => {
+    const o = owners.get(id)
+    if (!o || !sessions.has(id)) return undefined
+    o.wc = wc
+    o.wcId = wc.id
+    const held = o.held.join('')
+    o.held = []
+    return { status: o.status, message: o.message, held }
+  },
+  /** Sessions owned by a window, e.g. to close them with it. */
+  ownedBy: (wcId: number) => [...owners].filter(([, o]) => o.wcId === wcId).map(([id, o]) => ({ id, status: o.status })),
+  closeOwnedBy: (wcId: number) => {
+    for (const [id, o] of owners) if (o.wcId === wcId) sessions.get(id)?.close()
+  }
 }
 
 

@@ -1,6 +1,6 @@
 import { CheckCircle2, ExternalLink, KeyRound, Laptop, Loader2, Pencil, PlugZap, Trash2, XCircle } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { AI_PRESETS, type AiPreset, type AiProvider } from '@shared/ai'
+import { AI_PRESETS, pickModel, type AiPreset, type AiProvider } from '@shared/ai'
 import type { ModelCheck } from '@shared/types'
 import { errText } from './ui'
 
@@ -90,7 +90,7 @@ export function AiProviders({ providers, onChange, onRemove }: Props) {
                 className="btn small primary"
                 onClick={async () => {
                   const preset = AI_PRESETS.find((p) => p.name === l.preset)!
-                  await k().ai.saveProvider({ id: '', name: preset.name, kind: 'openai', baseUrl: l.baseUrl, model: l.models[0] ?? '' })
+                  await k().ai.saveProvider({ id: '', name: preset.name, kind: 'openai', baseUrl: l.baseUrl, model: pickModel(l.models) ?? '' })
                   onChange()
                 }}
               >
@@ -160,7 +160,7 @@ function ProviderEditor({ initial, preset, onClose, onSaved }: { initial: AiProv
     setCheck('busy')
     const r = await window.kiri.ai.models(p, withKey.trim() || undefined)
     setCheck(r)
-    if (r.ok && r.models.length && !r.models.includes(p.model)) setP((x) => ({ ...x, model: x.model || r.models[0] }))
+    if (r.ok && r.models.length && !r.models.includes(p.model)) setP((x) => ({ ...x, model: pickModel(r.models, presetInfo) ?? r.models[0] }))
   }
   // Local servers need no key: load their models straight away.
   useEffect(() => {

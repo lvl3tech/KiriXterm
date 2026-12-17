@@ -1,6 +1,6 @@
-import { Bot, Copy, CornerDownLeft, Plus, Send, Settings2, Square, X } from 'lucide-react'
+import { Bot, Copy, CornerDownLeft, Download, ExternalLink, Loader2, Plus, RotateCcw, Send, Settings2, Square, X } from 'lucide-react'
 import { Fragment, useEffect, useRef, useState } from 'react'
-import { CLI_AGENTS, type AiProvider, type ChatMessage } from '@shared/ai'
+import { CLI_AGENTS, type AiProvider, type ChatMessage, type CliAgent } from '@shared/ai'
 import type { Settings } from '@shared/types'
 import { insertIntoTerminal, readContext } from '../terminals'
 import { TerminalView } from './TerminalView'
@@ -14,57 +14,166 @@ interface Props {
   onClose: () => void
 }
 
-type View = 'chat' | (typeof CLI_AGENTS)[number]['id']
-
 export function AiPanel({ activeTabId, dark, settings, providers, onOpenSettings, onClose }: Props) {
-  const [view, setView] = useState<View>('chat')
-  // CLI agents start on first open and then stay running while the panel is open.
-  const [started, setStarted] = useState<Set<string>>(new Set())
+  const [view, setView] = useState<string>(() => localStorage.getItem('ai.view') ?? 'chat')
+  const agents = settings.agentTabs.map((id) => CLI_AGENTS.find((a) => a.id === id) ?? settings.customAgents.find((a) => a.id === id)).filter((a): a is CliAgent => !!a)
+  const current = view === 'chat' || agents.some((a) => a.id === view) ? view : 'chat'
+  // Agent tabs stay mounted once opened, so a running agent keeps its session while you switch.
+  const [visited, setVisited] = useState<Set<string>>(() => new Set([current]))
+  useEffect(() => localStorage.setItem('ai.view', current), [current])
 
   return (
     <aside className="ai-panel">
       <div className="ai-header">
         <div className="segmented">
-          <button className={view === 'chat' ? 'on' : ''} onClick={() => setView('chat')}>
+          <button className={current === 'chat' ? 'on' : ''} onClick={() => setView('chat')}>
             Chat
           </button>
-          {CLI_AGENTS.map((a) => (
+          {agents.map((a) => (
             <button
               key={a.id}
-              className={view === a.id ? 'on' : ''}
+              className={current === a.id ? 'on' : ''}
               onClick={() => {
                 setView(a.id)
-                setStarted((s) => new Set(s).add(a.id))
+                setVisited((s) => new Set(s).add(a.id))
               }}
             >
               {a.name}
             </button>
           ))}
         </div>
+        <button className="icon-btn" title="Choose agents and AI providers" onClick={onOpenSettings}>
+          <Settings2 size={15} />
+        </button>
         <button className="icon-btn" title="Close AI panel (Ctrl+Shift+A)" onClick={onClose}>
           <X size={15} />
         </button>
       </div>
       <div className="ai-body">
-        <div style={{ display: view === 'chat' ? 'flex' : 'none' }} className="ai-chat-wrap">
+        <div style={{ display: current === 'chat' ? 'flex' : 'none' }} className="ai-chat-wrap">
           <Chat activeTabId={activeTabId} providers={providers} contextLines={settings.aiContextLines} onOpenSettings={onOpenSettings} />
         </div>
-        {CLI_AGENTS.filter((a) => started.has(a.id)).map((a) => (
-          <div key={a.id} className="ai-agent" style={{ display: view === a.id ? 'block' : 'none' }}>
-            <TerminalView
-              tab={{ id: 'agent-' + a.id, title: a.name, kind: 'agent', target: a.id }}
-              active={view === a.id}
-              dark={dark}
-              settings={{ ...settings, fontSize: Math.max(11, settings.fontSize - 1) }}
-              onStatus={() => {}}
-            />
-            <div className="hint agent-hint">
-              Not installed? Run <code>{a.install}</code> in a local shell.
+        {agents
+          .filter((a) => visited.has(a.id) || current === a.id)
+          .map((a) => (
+            <div key={a.id} className="ai-agent" style={{ display: current === a.id ? 'flex' : 'none' }}>
+              <AgentView agent={a} active={current === a.id} dark={dark} settings={settings} />
             </div>
-          </div>
-        ))}
+          ))}
       </div>
     </aside>
+  )
+}
+
+type AgentState = { step: 'checking' } | { step: 'missing'; npm: boolean } | { step: 'installing'; run: number } | { step: 'running'; run: number }
+
+/** Checks whether the agent is installed; offers to install it; runs it once it is. */
+function AgentView({ agent, active, dark, settings }: { agent: CliAgent; active: boolean; dark: boolean; settings: Settings }) {
+  const [state, setState] = useState<AgentState>({ step: 'checking' })
+  const [installFailed, setInstallFailed] = useState(false)
+  const check = async (launch = true) => {
+    setState({ step: 'checking' })
+    const s = await window.kiri.ai.agentStatus(agent.id)
+    if (s.installed && launch) setState({ step: 'running', run: Date.now() })
+    else setState({ step: 'missing', npm: s.npm })
+    return s.installed
+  }
+  useEffect(() => {
+    check()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [agent.id])
+  const termSettings = { ...settings, fontSize: Math.max(11, settings.fontSize - 1) }
+
+  if (state.step === 'checking')
+    return (
+      <div className="agent-card">
+        <Loader2 size={18} className="spin" /> Checking for {agent.name}…
+      </div>
+    )
+
+  if (state.step === 'installing')
+    return (
+      <div className="agent-term">
+        <div className="agent-bar">
+          <Loader2 size={13} className="spin" /> Installing {agent.name} with npm…
+        </div>
+        <TerminalView
+          key={state.run}
+          tab={{ id: `install-${agent.id}-${state.run}`, title: 'Install ' + agent.name, kind: 'install', target: agent.id }}
+          active={active}
+          dark={dark}
+          settings={termSettings}
+          onStatus={async (_id, st) => {
+            if (st !== 'closed' && st !== 'error') return
+            const ok = await check(false)
+            if (ok) setState({ step: 'running', run: Date.now() })
+            else setInstallFailed(true)
+          }}
+        />
+      </div>
+    )
+
+  if (state.step === 'running')
+    return (
+      <div className="agent-term">
+        <TerminalView
+          key={state.run}
+          tab={{ id: `agent-${agent.id}-${state.run}`, title: agent.name, kind: 'agent', target: agent.id }}
+          active={active}
+          dark={dark}
+          settings={termSettings}
+          onStatus={() => {}}
+        />
+        <div className="agent-bar bottom">
+          <span className="spacer" />
+          <button className="btn small ghost" title="Start a new session" onClick={() => setState({ step: 'running', run: Date.now() })}>
+            <RotateCcw size={12} /> Restart
+          </button>
+        </div>
+      </div>
+    )
+
+  return (
+    <div className="agent-card">
+      <Bot size={28} />
+      <h3>{agent.name} isn't installed</h3>
+      {agent.blurb && <p>{agent.blurb}</p>}
+      {installFailed && <div className="ai-error">The install didn't finish. Check the messages above it, or try again.</div>}
+      {agent.pkg ? (
+        state.npm ? (
+          <>
+            <button className="btn primary" onClick={() => (setInstallFailed(false), setState({ step: 'installing', run: Date.now() }))}>
+              <Download size={14} /> Install {agent.name}
+            </button>
+            <p className="hint">
+              Runs <code>npm install -g {agent.pkg}</code> here so you can watch it.
+            </p>
+          </>
+        ) : (
+          <>
+            <p>
+              {agent.name} installs with npm, which comes with Node.js. Install Node.js (the LTS version), then come back and press Check again.
+            </p>
+            <button className="btn primary" onClick={() => window.kiri.app.openExternal('https://nodejs.org/en/download')}>
+              Get Node.js <ExternalLink size={12} />
+            </button>
+          </>
+        )
+      ) : (
+        <p>The command “{agent.command}” wasn't found. Install it, or change the command in Settings › AI & Integrations.</p>
+      )}
+      {agent.signIn && <p className="hint">{agent.signIn}</p>}
+      <div className="label-row">
+        <button className="btn small" onClick={() => check()}>
+          Check again
+        </button>
+        {agent.docs && (
+          <button className="btn small ghost" onClick={() => window.kiri.app.openExternal(agent.docs!)}>
+            About {agent.name} <ExternalLink size={11} />
+          </button>
+        )}
+      </div>
+    </div>
   )
 }
 
@@ -74,7 +183,7 @@ function Chat({ activeTabId, providers, contextLines, onOpenSettings }: { active
   const [input, setInput] = useState('')
   const [withContext, setWithContext] = useState(true)
   const [pending, setPending] = useState<string>()
-  const [error, setError] = useState<string>()
+  const [error, setError] = useState<{ message: string; link?: { label: string; url: string } }>()
   const scroller = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -93,10 +202,12 @@ function Chat({ activeTabId, providers, contextLines, onOpenSettings }: { active
         })
       }),
       ai.onDone((id) => id === pending && setPending(undefined)),
-      ai.onError((id, msg) => {
+      ai.onError((id, message, link) => {
         if (id !== pending) return
         setPending(undefined)
-        setError(msg)
+        // Drop the empty assistant bubble left by a failed reply.
+        setMessages((m) => (m[m.length - 1]?.role === 'assistant' && !m[m.length - 1].content ? m.slice(0, -1) : m))
+        setError({ message, link })
       })
     ]
     return () => offs.forEach((f) => f())
@@ -119,7 +230,7 @@ function Chat({ activeTabId, providers, contextLines, onOpenSettings }: { active
       setPending(await window.kiri.ai.chat(providerId, next))
     } catch (e) {
       setMessages(next)
-      setError((e as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''))
+      setError({ message: (e as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') })
     }
   }
 
@@ -167,7 +278,21 @@ function Chat({ activeTabId, providers, contextLines, onOpenSettings }: { active
             {m.role === 'user' && m.content.includes('\n\nTerminal output:') && <div className="ctx-tag">+ terminal output</div>}
           </div>
         ))}
-        {error && <div className="error">{error}</div>}
+        {error && (
+          <div className="ai-error">
+            <span>{error.message}</span>
+            <span className="ai-error-actions">
+              {error.link && (
+                <button className="btn small primary" onClick={() => window.kiri.app.openExternal(error.link!.url)}>
+                  {error.link.label}
+                </button>
+              )}
+              <button className="btn small" onClick={onOpenSettings}>
+                AI settings
+              </button>
+            </span>
+          </div>
+        )}
       </div>
 
       <div className="ai-input">

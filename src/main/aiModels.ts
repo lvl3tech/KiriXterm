@@ -1,5 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk'
-import { AI_PRESETS, type AiProvider } from '@shared/ai'
+import { AI_PRESETS, chatModels, type AiProvider } from '@shared/ai'
+import { friendlyAiError, friendlyNetworkError } from './aiErrors'
 
 export interface ModelCheck {
   ok: boolean
@@ -8,30 +9,28 @@ export interface ModelCheck {
 }
 
 /** Lists the provider's models; doubles as a "test connection" for the key and URL. */
-export async function listModels(p: Pick<AiProvider, 'kind' | 'baseUrl'>, apiKey: string | undefined): Promise<ModelCheck> {
+export async function listModels(p: Pick<AiProvider, 'kind' | 'baseUrl' | 'name' | 'model'>, apiKey: string | undefined): Promise<ModelCheck> {
   try {
     if (p.kind === 'anthropic') {
       if (!apiKey) return { ok: false, models: [], error: 'Paste an API key first.' }
       const client = new Anthropic({ apiKey, baseURL: p.baseUrl || undefined, timeout: 10000, maxRetries: 0 })
       const models: string[] = []
       for await (const m of client.models.list({ limit: 100 })) models.push(m.id)
-      return { ok: true, models }
+      return { ok: true, models: chatModels(models) }
     }
     if (!p.baseUrl) return { ok: false, models: [], error: 'Enter the base URL first.' }
     const res = await fetch(p.baseUrl.replace(/\/+$/, '') + '/models', {
       headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
       signal: AbortSignal.timeout(10000)
     })
-    if (res.status === 401 || res.status === 403) return { ok: false, models: [], error: 'The provider rejected the API key.' }
-    if (!res.ok) return { ok: false, models: [], error: `The provider answered ${res.status} ${res.statusText}.` }
+    if (!res.ok) return { ok: false, models: [], error: friendlyAiError(p, res.status, await res.text()).message }
     const body = (await res.json()) as { data?: { id: string }[]; models?: { id?: string; name?: string }[] }
     const models = (body.data ?? body.models ?? []).map((m) => ('id' in m && m.id) || (m as { name?: string }).name || '').filter(Boolean)
-    return { ok: true, models: models.sort() }
+    return { ok: true, models: chatModels(models) }
   } catch (e) {
-    const err = e as Error & { status?: number }
-    if (err.status === 401) return { ok: false, models: [], error: 'The provider rejected the API key.' }
-    const msg = err.name === 'TimeoutError' ? 'No answer within 10 seconds.' : err.message
-    return { ok: false, models: [], error: msg }
+    const err = e as Error & { status?: number; error?: unknown; cause?: { code?: string } }
+    if (typeof err.status === 'number') return { ok: false, models: [], error: friendlyAiError(p, err.status, JSON.stringify(err.error ?? {})).message }
+    return { ok: false, models: [], error: friendlyNetworkError(p, err).message }
   }
 }
 

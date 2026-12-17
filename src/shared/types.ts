@@ -1,4 +1,4 @@
-import type { AiProvider, ChatMessage } from './ai'
+import type { AgentStatus, AiProvider, ChatMessage } from './ai'
 
 export interface ModelCheck {
   ok: boolean
@@ -130,6 +130,10 @@ export interface Settings {
   uiFontSize: number
   density: 'comfortable' | 'compact'
   sidebarWidth: number
+  aiWidth: number
+  sftpHeight: number
+  /** Left pane's share of a split view, 0.15 to 0.85. */
+  splitRatio: number
   showStatusBar: boolean
   restoreTabs: boolean
   vibrancy: 'none' | 'acrylic' | 'mica'
@@ -155,6 +159,10 @@ export interface Settings {
   offerSavePassword: boolean
   // AI
   aiContextLines: number
+  /** Agent tabs shown in the AI panel, in order. */
+  agentTabs: string[]
+  /** Agents the user added by command. */
+  customAgents: { id: string; name: string; command: string }[]
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -163,6 +171,9 @@ export const DEFAULT_SETTINGS: Settings = {
   uiFontSize: 13,
   density: 'comfortable',
   sidebarWidth: 272,
+  aiWidth: 360,
+  sftpHeight: 240,
+  splitRatio: 0.5,
   showStatusBar: true,
   restoreTabs: false,
   vibrancy: 'none',
@@ -183,7 +194,9 @@ export const DEFAULT_SETTINGS: Settings = {
   connectTimeoutSec: 20,
   defaultUsername: '',
   offerSavePassword: true,
-  aiContextLines: 60
+  aiContextLines: 60,
+  agentTabs: ['claude', 'codex'],
+  customAgents: []
 }
 
 /** The API the preload script exposes on window.kiri. */
@@ -232,6 +245,8 @@ export interface KiriApi {
     onOfferSave(cb: (sessionId: string, offer: SaveOffer) => void): () => void
     /** Resolves to an error message if saving failed. */
     answerSave(sessionId: string, choice: 'save' | 'later' | 'never'): Promise<string | undefined>
+    /** Take over a session handed to this window. */
+    adopt(token: string): Promise<Adopted>
   }
   sftp: {
     list(sessionId: string, dir: string): Promise<{ path: string; entries: RemoteEntry[] }>
@@ -258,11 +273,49 @@ export interface KiriApi {
     cancel(requestId: string): void
     onChunk(cb: (requestId: string, text: string) => void): () => void
     onDone(cb: (requestId: string) => void): () => void
-    onError(cb: (requestId: string, message: string) => void): () => void
-    /** Starts a CLI agent (claude, codex) in a terminal session; returns a session id. */
+    onError(cb: (requestId: string, message: string, link?: { label: string; url: string }) => void): () => void
+    /** Starts a CLI agent (claude, codex, a custom one...) in a terminal session; returns a session id. */
     openAgent(agentId: string, cols: number, rows: number): Promise<string>
+    agentStatus(agentId: string): Promise<AgentStatus>
+    /** Runs the agent's npm install in a terminal session the user watches; returns a session id. */
+    installAgent(agentId: string, cols: number, rows: number): Promise<string>
   }
   settings: { get(): Promise<Settings>; set(s: Partial<Settings>): Promise<Settings> }
   app: { openExternal(url: string): void; version(): Promise<string> }
-  window: { minimize(): void; maximize(): void; close(): void; setTheme(dark: boolean): void; platform: string }
+  window: {
+    minimize(): void
+    maximize(): void
+    close(): void
+    setTheme(dark: boolean): void
+    platform: string
+    /** Move a live tab into a new window of its own. */
+    detach(h: Handoff, at?: { x: number; y: number }): Promise<void>
+    /** From a tab's own window: give the tab back to the main window. */
+    reattach(h: Handoff): Promise<void>
+    /** The tab a new window was opened for, by its handoff token. */
+    handoffInfo(token: string): Promise<Omit<Handoff, 'snapshot' | 'sessionId'> | undefined>
+    /** Main window: a tab is coming back. */
+    onAdopt(cb: (token: string, info: Omit<Handoff, 'snapshot' | 'sessionId'>) => void): () => void
+  }
+}
+
+export type TabKind = 'host' | 'local' | 'agent' | 'install'
+
+/** A live tab on its way between windows. */
+export interface Handoff {
+  sessionId: string
+  title: string
+  kind: TabKind
+  target: string
+  /** The screen and scrollback, so the new window shows what the old one did. */
+  snapshot: string
+}
+
+export interface Adopted {
+  sessionId: string
+  snapshot: string
+  /** Output that arrived while the tab was between windows. */
+  held: string
+  status: SessionStatus
+  message?: string
 }

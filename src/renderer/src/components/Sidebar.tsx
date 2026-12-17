@@ -238,7 +238,7 @@ export function Sidebar(p: Props) {
           </div>
         )}
         <div className="card-text">
-          <span className="row-name">
+          <span className="row-name" title={h.name}>
             {h.name}
             {h.favorite && <Star size={10} className="fav" />}
           </span>
@@ -251,7 +251,7 @@ export function Sidebar(p: Props) {
               {state === 'connected' ? 'live' : '…'}
             </>
           ) : (
-            !compact && <span className="proto">{h.protocol.toUpperCase()}</span>
+            !compact && h.protocol !== 'ssh' && <span className="proto">{h.protocol.toUpperCase()}</span>
           )}
         </span>
         <span className="row-actions">

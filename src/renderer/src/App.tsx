@@ -1,4 +1,4 @@
-import { Bot, ChevronDown, ChevronRight, Columns2, FolderTree, Moon, PanelLeft, Plus, Search, Settings as SettingsIcon, Sun, X } from 'lucide-react'
+import { AppWindow, Bot, ChevronDown, ChevronRight, Columns2, FolderTree, Moon, PanelLeft, Plus, Search, Settings as SettingsIcon, Sun, X } from 'lucide-react'
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { AiProvider } from '@shared/ai'
 import { DEFAULT_SETTINGS, type Credential, type Folder, type Host, type SessionStatus, type Settings, type ShellProfile, type TrashEntry } from '@shared/types'
@@ -11,14 +11,15 @@ import { SettingsPage, type SettingsSection } from './components/SettingsPage'
 import { SftpPanel } from './components/SftpPanel'
 import { Sidebar } from './components/Sidebar'
 import { TerminalView, type TabSpec } from './components/TerminalView'
-import { ConfirmDialog, ContextMenu, errText, type ConfirmOptions, type ConfirmResult, type MenuItem } from './components/ui'
-import { terminals } from './terminals'
+import { ConfirmDialog, ContextMenu, errText, Resizer, type ConfirmOptions, type ConfirmResult, type MenuItem } from './components/ui'
+import { handedOff, terminals } from './terminals'
 import { pathTo } from './tree'
 
 const k = window.kiri
+const TAB_DND = 'application/x-kiri-tab'
 let tabSeq = 0
 
-function useDark(theme: Settings['theme']) {
+export function useDark(theme: Settings['theme']) {
   const mq = useMemo(() => window.matchMedia('(prefers-color-scheme: dark)'), [])
   const [sys, setSys] = useState(mq.matches)
   useEffect(() => {
@@ -95,13 +96,38 @@ export function App() {
     const st = document.documentElement.style
     st.setProperty('--accent', settings.accent)
     st.setProperty('--sidebar-w', `${settings.sidebarWidth}px`)
+    st.setProperty('--ai-w', `${settings.aiWidth}px`)
     st.setProperty('--ui-size', `${settings.uiFontSize}px`)
-  }, [settings.accent, settings.sidebarWidth, settings.uiFontSize])
+  }, [settings.accent, settings.sidebarWidth, settings.aiWidth, settings.uiFontSize])
 
   const updateSettings = useCallback((patch: Partial<Settings>) => {
     setSettings((s) => ({ ...s, ...patch }))
     k.settings.set(patch)
   }, [])
+
+  /** Live resizing: change the layout while dragging, save once on release. */
+  const dragBase = useRef<Partial<Settings>>({})
+  const resizeProps = <K extends 'sidebarWidth' | 'aiWidth' | 'sftpHeight' | 'splitRatio'>(
+    key: K,
+    toValue: (start: number, delta: number) => number,
+    def: number
+  ) => ({
+    onDrag: (delta: number) => {
+      if (dragBase.current[key] === undefined) dragBase.current[key] = settings[key]
+      const v = toValue(dragBase.current[key] as number, delta)
+      setSettings((s) => ({ ...s, [key]: v }))
+    },
+    onEnd: () => {
+      delete dragBase.current[key]
+      setSettings((s) => {
+        k.settings.set({ [key]: s[key] })
+        return s
+      })
+    },
+    onReset: () => updateSettings({ [key]: def } as Partial<Settings>)
+  })
+  const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
+  const workspaceRef = useRef<HTMLDivElement>(null)
 
   const ask = (opts: ConfirmOptions) => new Promise<ConfirmResult>((resolve) => setConfirmState({ opts, resolve }))
   const flash = (msg: string, undo?: string) => setToast({ msg, undo, n: Date.now() })
@@ -150,7 +176,7 @@ export function App() {
     }
   }, [loaded, hosts, shells, settings.restoreTabs, openTab])
   useEffect(() => {
-    if (restored.current) localStorage.setItem('tabs.last', JSON.stringify(tabs.filter((t) => t.kind !== 'agent').map(({ id: _id, ...t }) => t)))
+    if (restored.current) localStorage.setItem('tabs.last', JSON.stringify(tabs.filter((t) => t.kind !== 'agent' && t.kind !== 'install').map(({ id: _id, handoff: _h, ...t }) => t)))
   }, [tabs])
 
   const selectTab = (id: string) => {
@@ -187,6 +213,65 @@ export function App() {
     }
     removeTab(id)
   }
+
+  /** Moves a live tab into a window of its own. The connection stays up; nothing is retyped. */
+  const detachTab = async (id: string, at?: { x: number; y: number }) => {
+    const t = tabs.find((x) => x.id === id)
+    const entry = terminals.get(id)
+    if (!t || !entry?.sessionId) {
+      flash('This tab is still connecting. Try again in a moment.')
+      return
+    }
+    handedOff.add(id)
+    try {
+      await k.window.detach({ sessionId: entry.sessionId, title: t.title, kind: t.kind, target: t.target, snapshot: entry.serialize?.() ?? '' }, at)
+      removeTab(id)
+    } catch (e) {
+      handedOff.delete(id)
+      flash(errText(e))
+    }
+  }
+  // A tab sent back from its own window.
+  useEffect(
+    () =>
+      k.window.onAdopt((token, info) => {
+        const id = openTab({ ...info, handoff: token })
+        requestAnimationFrame(() => tabstrip.current?.querySelector(`[data-tab="${id}"]`)?.scrollIntoView({ inline: 'nearest' }))
+      }),
+    [openTab]
+  )
+  const moveTab = (id: string, beforeId: string) =>
+    setTabs((ts) => {
+      const moving = ts.find((t) => t.id === id)
+      if (!moving || id === beforeId) return ts
+      const rest = ts.filter((t) => t.id !== id)
+      const i = rest.findIndex((t) => t.id === beforeId)
+      rest.splice(i < 0 ? rest.length : i, 0, moving)
+      return rest
+    })
+  const tabMenuFor = (t: TabSpec, x: number, y: number) =>
+    setTabMenu({
+      x,
+      y,
+      items: [
+        { label: 'Move to new window', icon: <AppWindow size={14} />, run: () => detachTab(t.id) },
+        null,
+        { label: 'Close tab', icon: <X size={14} />, run: () => closeTab(t.id) },
+        {
+          label: 'Close other tabs',
+          disabled: tabs.length < 2,
+          run: async () => {
+            const others = tabs.filter((o) => o.id !== t.id)
+            const live = others.filter((o) => status[o.id] === 'connected').length
+            if (settings.confirmCloseConnected && live) {
+              const r = await ask({ title: `Close ${others.length} other tabs?`, body: `${live} of them still connected will be disconnected.`, confirmLabel: 'Close tabs' })
+              if (!r.ok) return
+            }
+            others.forEach((o) => removeTab(o.id))
+          }
+        }
+      ]
+    })
 
   /** Opens a second pane: a fresh connection to the same host, or the same kind of shell. */
   const splitRight = () => {
@@ -415,6 +500,25 @@ export function App() {
         />
       )}
 
+      {sidebar && (
+        <Resizer
+          axis="x"
+          className="edge"
+          style={{ left: settings.sidebarWidth - 3 }}
+          title="Drag to resize the sidebar, double-click to reset"
+          {...resizeProps('sidebarWidth', (v, d) => clamp(v + d, 200, Math.min(640, window.innerWidth * 0.5)), 272)}
+        />
+      )}
+      {ai && (
+        <Resizer
+          axis="x"
+          className="edge"
+          style={{ right: settings.aiWidth - 4 }}
+          title="Drag to resize the AI panel, double-click to reset"
+          {...resizeProps('aiWidth', (v, d) => clamp(v - d, 280, Math.min(900, window.innerWidth * 0.6)), 360)}
+        />
+      )}
+
       <main className="content">
         <div className="tabbar">
           <div
@@ -433,7 +537,32 @@ export function App() {
                   if (e.button === 1) {
                     e.preventDefault()
                     closeTab(t.id)
-                  } else selectTab(t.id)
+                  } else if (e.button === 0) selectTab(t.id)
+                }}
+                onContextMenu={(e) => {
+                  e.preventDefault()
+                  tabMenuFor(t, e.clientX, e.clientY)
+                }}
+                // Drag to reorder; drop outside the window to give the tab its own window.
+                draggable
+                onDragStart={(e) => {
+                  e.dataTransfer.setData(TAB_DND, t.id)
+                  e.dataTransfer.effectAllowed = 'move'
+                }}
+                onDragOver={(e) => {
+                  if (!e.dataTransfer.types.includes(TAB_DND)) return
+                  e.preventDefault()
+                  e.dataTransfer.dropEffect = 'move'
+                }}
+                onDrop={(e) => {
+                  const id = e.dataTransfer.getData(TAB_DND)
+                  if (!id) return
+                  e.preventDefault()
+                  moveTab(id, t.id)
+                }}
+                onDragEnd={(e) => {
+                  const outside = e.clientX < 0 || e.clientY < 0 || e.clientX > window.innerWidth || e.clientY > window.innerHeight
+                  if (e.dataTransfer.dropEffect === 'none' && outside) detachTab(t.id, { x: e.screenX, y: e.screenY })
                 }}
                 title={tabTooltip(t)}
               >
@@ -471,7 +600,19 @@ export function App() {
           )}
         </div>
 
-        <div className={'workspace' + (split ? ' split' : '')}>
+        <div
+          ref={workspaceRef}
+          className={'workspace' + (split ? ' split' : '')}
+          style={split ? { gridTemplateColumns: `minmax(0, ${settings.splitRatio}fr) minmax(0, ${1 - settings.splitRatio}fr)` } : undefined}
+        >
+          {split && (
+            <Resizer
+              axis="x"
+              style={{ left: `${settings.splitRatio * 100}%` }}
+              title="Drag to resize the panes, double-click to make them equal"
+              {...resizeProps('splitRatio', (v, d) => clamp(v + d / (workspaceRef.current?.clientWidth || 1), 0.15, 0.85), 0.5)}
+            />
+          )}
           {tabs.length === 0 && (
             <div className="welcome">
               <Logo size={44} />
@@ -522,7 +663,21 @@ export function App() {
           })}
         </div>
 
-        {sftp && <SftpPanel sessionId={sftpSession} title={focusedTab?.title ?? ''} onClose={() => setSftp(false)} />}
+        {sftp && (
+          <SftpPanel
+            sessionId={sftpSession}
+            title={focusedTab?.title ?? ''}
+            height={settings.sftpHeight}
+            resizer={
+              <Resizer
+                axis="y"
+                title="Drag to resize the file browser, double-click to reset"
+                {...resizeProps('sftpHeight', (v, d) => clamp(v - d, 120, window.innerHeight * 0.7), 240)}
+              />
+            }
+            onClose={() => setSftp(false)}
+          />
+        )}
 
         {settings.showStatusBar && (
           <footer className="statusbar">

@@ -49,7 +49,8 @@ const api: KiriApi = {
     onPrompt: (cb) => on('session:prompt', cb),
     answerPrompt: (id, t) => ipcRenderer.send('session:answer', id, t),
     onOfferSave: (cb) => on('session:offerSave', cb),
-    answerSave: (id, choice) => ipcRenderer.invoke('session:answerSave', id, choice)
+    answerSave: (id, choice) => ipcRenderer.invoke('session:answerSave', id, choice),
+    adopt: (token) => ipcRenderer.invoke('session:adopt', token)
   },
   sftp: {
     list: (id, dir) => ipcRenderer.invoke('sftp:list', id, dir),
@@ -76,7 +77,9 @@ const api: KiriApi = {
     onChunk: (cb) => on('ai:chunk', cb),
     onDone: (cb) => on('ai:done', cb),
     onError: (cb) => on('ai:error', cb),
-    openAgent: (id, c, r) => ipcRenderer.invoke('ai:openAgent', id, c, r)
+    openAgent: (id, c, r) => ipcRenderer.invoke('ai:openAgent', id, c, r),
+    agentStatus: (id) => ipcRenderer.invoke('ai:agentStatus', id),
+    installAgent: (id, c, r) => ipcRenderer.invoke('ai:installAgent', id, c, r)
   },
   app: {
     openExternal: (url) => ipcRenderer.send('app:openExternal', url),
@@ -87,7 +90,11 @@ const api: KiriApi = {
     maximize: () => ipcRenderer.send('window:maximize'),
     close: () => ipcRenderer.send('window:close'),
     setTheme: (dark) => ipcRenderer.send('window:theme', dark),
-    platform: process.platform
+    platform: process.platform,
+    detach: (h, at) => ipcRenderer.invoke('window:detach', h, at),
+    reattach: (h) => ipcRenderer.invoke('window:reattach', h),
+    handoffInfo: (token) => ipcRenderer.invoke('window:handoffInfo', token),
+    onAdopt: (cb) => on('window:adopt', cb)
   }
 }
 

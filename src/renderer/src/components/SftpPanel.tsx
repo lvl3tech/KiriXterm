@@ -1,5 +1,5 @@
 import { ArrowUp, Download, File, Folder, FolderPlus, Loader2, RefreshCw, Upload, X } from 'lucide-react'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import type { RemoteEntry } from '@shared/types'
 
 const size = (n: number) =>
@@ -8,7 +8,19 @@ const date = (s: number) => new Date(s * 1000).toLocaleString(undefined, { dateS
 const clean = (e: unknown) => (e as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
 
 /** Remote file browser on the focused SSH session's connection. */
-export function SftpPanel({ sessionId, title, onClose }: { sessionId?: string; title: string; onClose: () => void }) {
+export function SftpPanel({
+  sessionId,
+  title,
+  onClose,
+  height,
+  resizer
+}: {
+  sessionId?: string
+  title: string
+  onClose: () => void
+  height?: number
+  resizer?: ReactNode
+}) {
   const [path, setPath] = useState('')
   const [entries, setEntries] = useState<RemoteEntry[]>([])
   const [loading, setLoading] = useState(false)
@@ -57,6 +69,7 @@ export function SftpPanel({ sessionId, title, onClose }: { sessionId?: string; t
   return (
     <section
       className={'sftp' + (drag ? ' drag' : '')}
+      style={height ? { height } : undefined}
       onDragOver={(e) => {
         e.preventDefault()
         setDrag(true)
@@ -129,6 +142,7 @@ export function SftpPanel({ sessionId, title, onClose }: { sessionId?: string; t
         </div>
       )}
       {(note || drag) && <div className="sftp-note">{drag ? 'Drop files to upload here' : note}</div>}
+      {resizer}
     </section>
   )
 }

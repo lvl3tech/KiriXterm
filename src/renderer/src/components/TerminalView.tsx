@@ -1,18 +1,21 @@
 import { FitAddon } from '@xterm/addon-fit'
+import { SerializeAddon } from '@xterm/addon-serialize'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { Terminal } from '@xterm/xterm'
 import { KeyRound } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import type { SaveOffer, SessionStatus, Settings } from '@shared/types'
-import { terminals } from '../terminals'
+import type { SaveOffer, SessionStatus, Settings, TabKind } from '@shared/types'
+import { handedOff, terminals } from '../terminals'
 import { darkTerm, lightTerm } from '../theme'
 
 export interface TabSpec {
   id: string
   title: string
-  kind: 'host' | 'local' | 'agent'
+  kind: TabKind
   /** host id, shell profile id or agent id */
   target: string
+  /** Set when the tab came from another window: take over that live session instead of opening one. */
+  handoff?: string
 }
 
 interface Props {
@@ -59,12 +62,17 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
     })
     const fit = new FitAddon()
     term.loadAddon(fit)
+    const serializer = new SerializeAddon()
+    term.loadAddon(serializer)
     term.loadAddon(new WebLinksAddon((_e, url) => window.open(url)))
     term.open(el.current!)
     fit.fit()
     termRef.current = term
     fitRef.current = fit
-    const entry: { term: Terminal; sessionId?: string; paste?: (t: string) => void } = { term }
+    const entry: { term: Terminal; sessionId?: string; paste?: (t: string) => void; serialize?: () => string } = {
+      term,
+      serialize: () => serializer.serialize({ scrollback: Math.min(settingsRef.current.scrollback, 5000) })
+    }
     terminals.set(tab.id, entry)
 
     // Answers to password / host-key prompts are typed into the terminal, like OpenSSH.
@@ -162,12 +170,23 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
     })
 
     const { cols, rows } = term
-    const open =
-      tab.kind === 'host'
+    const open: Promise<string> = tab.handoff
+      ? h.session.adopt(tab.handoff).then((r) => {
+          // Show what the other window showed, then anything that arrived on the way.
+          term.write(r.snapshot)
+          if (r.held) term.write(r.held)
+          onStatus(tab.id, r.status)
+          if (r.status !== 'connected') setBanner({ status: r.status, message: r.message })
+          h.session.resize(r.sessionId, term.cols, term.rows)
+          return r.sessionId
+        })
+      : tab.kind === 'host'
         ? h.session.open(tab.target, cols, rows)
         : tab.kind === 'agent'
           ? h.ai.openAgent(tab.target, cols, rows)
-          : h.session.openLocal(tab.target, cols, rows)
+          : tab.kind === 'install'
+            ? h.ai.installAgent(tab.target, cols, rows)
+            : h.session.openLocal(tab.target, cols, rows)
     open
       .then((sid) => {
         sessionId = sid
@@ -195,7 +214,8 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
       input.dispose()
       resize.dispose()
       ro.disconnect()
-      if (sessionId) h.session.close(sessionId)
+      if (sessionId && !handedOff.has(tab.id)) h.session.close(sessionId)
+      handedOff.delete(tab.id)
       terminals.delete(tab.id)
       term.dispose()
     }

@@ -1,7 +1,9 @@
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } from 'electron'
 import { join } from 'node:path'
-import { AI_PRESETS, CLI_AGENTS, type AiProvider, type ChatMessage } from '@shared/ai'
-import type { Credential, Folder, Host, ImportSource, SaveOffer, Settings } from '@shared/types'
+import { AI_PRESETS, type AiProvider, type ChatMessage } from '@shared/ai'
+import { agentStatus, ensureNpmOnPath, findAgent, shellFor } from './agents'
+import type { Credential, Folder, Handoff, Host, ImportSource, SaveOffer, Settings } from '@shared/types'
+import { randomUUID } from 'node:crypto'
 import { cancelChat, startChat } from './ai'
 import { detectLocal, envKeys, listModels } from './aiModels'
 import { detectSources, runImport } from './importers'
@@ -26,14 +28,19 @@ const overlay = (dark: boolean) => ({
   height: 48
 })
 
-function createWindow() {
+/** Tabs on their way to another window, by token. Each is taken once. */
+const handoffs = new Map<string, Handoff>()
+
+function createWindow(detached?: { token: string; at?: { x: number; y: number } }) {
   const settings = store.getSettings()
   const isWin = process.platform === 'win32'
-  win = new BrowserWindow({
-    width: 1280,
-    height: 800,
-    minWidth: 760,
-    minHeight: 480,
+  const w = new BrowserWindow({
+    width: detached ? 960 : 1280,
+    height: detached ? 600 : 800,
+    // A tab dragged out opens where it was dropped.
+    ...(detached?.at ? { x: Math.round(detached.at.x - 120), y: Math.round(detached.at.y - 20) } : {}),
+    minWidth: detached ? 420 : 760,
+    minHeight: detached ? 260 : 480,
     show: false,
     // Native Windows caption buttons (with Snap Layouts) drawn over our own title bar.
     titleBarStyle: 'hidden',
@@ -48,14 +55,42 @@ function createWindow() {
       sandbox: true
     }
   })
-  win.once('ready-to-show', () => win?.show())
+  w.once('ready-to-show', () => w.show())
   // Open links in the user's browser, never inside the app.
-  win.webContents.setWindowOpenHandler(({ url }) => {
+  w.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//.test(url)) shell.openExternal(url)
     return { action: 'deny' }
   })
-  if (process.env.ELECTRON_RENDERER_URL) win.loadURL(process.env.ELECTRON_RENDERER_URL)
-  else win.loadFile(join(__dirname, '../renderer/index.html'))
+  const hash = detached ? 'detached=' + detached.token : ''
+  if (process.env.ELECTRON_RENDERER_URL) w.loadURL(process.env.ELECTRON_RENDERER_URL + (hash ? '#' + hash : ''))
+  else w.loadFile(join(__dirname, '../renderer/index.html'), { hash })
+
+  if (detached) {
+    const wcId = w.webContents.id
+    // Closing a tab's own window ends its session, like closing the tab; ask first if it is live.
+    w.on('close', (ev) => {
+      const live = sessionOps.ownedBy(wcId).some((s) => s.status === 'connected')
+      if (!live || !store.getSettings().confirmCloseConnected) return
+      const choice = dialog.showMessageBoxSync(w, {
+        type: 'question',
+        buttons: ['Close', 'Cancel'],
+        defaultId: 1,
+        cancelId: 1,
+        message: 'Close this window?',
+        detail: 'The session in it is still connected and will be disconnected.'
+      })
+      if (choice === 1) ev.preventDefault()
+    })
+    w.on('closed', () => sessionOps.closeOwnedBy(wcId))
+  } else {
+    win = w
+    // The main window owns the app: closing it closes every tab window too.
+    w.on('closed', () => {
+      win = undefined
+      for (const other of BrowserWindow.getAllWindows()) other.destroy()
+    })
+  }
+  return w
 }
 
 function registerIpc() {
@@ -119,7 +154,8 @@ function registerIpc() {
           dropPending(sid)
           pendingSaves.set(sid, { password, saveTo, timer: setTimeout(() => pendingSaves.delete(sid), 10 * 60 * 1000) })
           const offer: SaveOffer = { kind: saveTo.kind, name: saveTo.name, replaced }
-          if (!wc.isDestroyed()) wc.send('session:offerSave', sid, offer)
+          const to = sessionOps.ownerOf(sid) ?? wc
+          if (!to.isDestroyed()) to.send('session:offerSave', sid, offer)
         }
       },
       cols,
@@ -161,16 +197,16 @@ function registerIpc() {
 
   ipcMain.handle('sftp:list', (_e, id: string, dir: string) => sftpOps.list(id, dir))
   ipcMain.handle('sftp:mkdir', (_e, id: string, path: string) => sftpOps.mkdir(id, path))
-  ipcMain.handle('sftp:download', async (_e, id: string, remotePath: string) => {
-    const r = await dialog.showSaveDialog(win!, { defaultPath: baseName(remotePath) })
+  ipcMain.handle('sftp:download', async (e, id: string, remotePath: string) => {
+    const r = await dialog.showSaveDialog(BrowserWindow.fromWebContents(e.sender) ?? win!, { defaultPath: baseName(remotePath) })
     if (r.canceled || !r.filePath) return false
     await sftpOps.download(id, remotePath, r.filePath)
     return true
   })
-  ipcMain.handle('sftp:upload', async (_e, id: string, remoteDir: string, paths?: string[]) => {
+  ipcMain.handle('sftp:upload', async (e, id: string, remoteDir: string, paths?: string[]) => {
     let files = paths
     if (!files?.length) {
-      const r = await dialog.showOpenDialog(win!, { properties: ['openFile', 'multiSelections'] })
+      const r = await dialog.showOpenDialog(BrowserWindow.fromWebContents(e.sender) ?? win!, { properties: ['openFile', 'multiSelections'] })
       if (r.canceled) return 0
       files = r.filePaths
     }
@@ -208,25 +244,77 @@ function registerIpc() {
   })
   ipcMain.on('ai:cancel', (_e, id: string) => cancelChat(id))
   ipcMain.handle('ai:openAgent', (e, agentId: string, cols: number, rows: number) => {
-    const agent = CLI_AGENTS.find((a) => a.id === agentId)
+    const agent = findAgent(agentId)
     if (!agent) throw new Error('Unknown agent')
     // npm installs CLIs as .cmd shims on Windows, so start them through cmd.exe.
-    const profile =
-      process.platform === 'win32'
-        ? { id: agent.id, name: agent.name, command: 'cmd.exe', args: ['/k', agent.command] }
-        : { id: agent.id, name: agent.name, command: process.env.SHELL || '/bin/bash', args: ['-lc', agent.command] }
-    return openLocal(e.sender, profile, cols, rows)
+    return openLocal(e.sender, shellFor(agent.id, agent.name, agent.command, true), cols, rows)
+  })
+  ipcMain.handle('ai:agentStatus', (_e, agentId: string) => agentStatus(agentId))
+  ipcMain.handle('ai:installAgent', (e, agentId: string, cols: number, rows: number) => {
+    const agent = findAgent(agentId)
+    if (!agent?.pkg) throw new Error('This agent has no installer.')
+    // Only our own catalogue's package names reach the command line.
+    if (!/^@?[a-z0-9][\w.-]*(\/[\w.-]+)?$/i.test(agent.pkg)) throw new Error('Bad package name')
+    return openLocal(e.sender, shellFor('install-' + agent.id, 'Install ' + agent.name, `npm install -g ${agent.pkg}`, false), cols, rows)
   })
 
-  ipcMain.on('window:minimize', () => win?.minimize())
-  ipcMain.on('window:maximize', () => (win?.isMaximized() ? win.unmaximize() : win?.maximize()))
-  ipcMain.on('window:close', () => win?.close())
-  ipcMain.on('window:theme', (_e, dark: boolean) => {
-    if (process.platform !== 'darwin') win?.setTitleBarOverlay(overlay(dark))
+  const from = (e: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) => BrowserWindow.fromWebContents(e.sender)
+  ipcMain.on('window:minimize', (e) => from(e)?.minimize())
+  ipcMain.on('window:maximize', (e) => {
+    const w = from(e)
+    if (w?.isMaximized()) w.unmaximize()
+    else w?.maximize()
+  })
+  ipcMain.on('window:close', (e) => from(e)?.close())
+  ipcMain.on('window:theme', (e, dark: boolean) => {
+    if (process.platform !== 'darwin') from(e)?.setTitleBarOverlay(overlay(dark))
+  })
+
+  // Moving tabs between windows. The session stays open; only the window it talks to changes.
+  const checkHandoff = (h: Handoff) => {
+    if (!sessionOps.exists(h.sessionId)) throw new Error('That session has already ended.')
+    if (!['host', 'local', 'agent', 'install'].includes(h.kind)) throw new Error('Bad tab kind')
+    return { sessionId: h.sessionId, title: String(h.title).slice(0, 200), kind: h.kind, target: String(h.target), snapshot: String(h.snapshot ?? '') }
+  }
+  ipcMain.handle('window:detach', (e, h: Handoff, at?: { x: number; y: number }) => {
+    const clean = checkHandoff(h)
+    if (sessionOps.ownerOf(clean.sessionId) !== e.sender) throw new Error('That tab is not in this window.')
+    sessionOps.release(clean.sessionId)
+    const token = randomUUID()
+    handoffs.set(token, clean)
+    const okAt = at && Number.isFinite(at.x) && Number.isFinite(at.y) ? at : undefined
+    createWindow({ token, at: okAt })
+  })
+  ipcMain.handle('window:reattach', (e, h: Handoff) => {
+    const clean = checkHandoff(h)
+    if (sessionOps.ownerOf(clean.sessionId) !== e.sender) throw new Error('That tab is not in this window.')
+    if (!win) throw new Error('The main window is closed.')
+    sessionOps.release(clean.sessionId)
+    const token = randomUUID()
+    handoffs.set(token, clean)
+    const { snapshot: _s, sessionId: _id, ...info } = clean
+    win.webContents.send('window:adopt', token, info)
+    if (win.isMinimized()) win.restore()
+    win.focus()
+  })
+  ipcMain.handle('window:handoffInfo', (_e, token: string) => {
+    const h = handoffs.get(token)
+    if (!h) return undefined
+    const { snapshot: _s, sessionId: _id, ...info } = h
+    return info
+  })
+  ipcMain.handle('session:adopt', (e, token: string) => {
+    const h = handoffs.get(token)
+    handoffs.delete(token)
+    if (!h) throw new Error('This tab was already opened somewhere else.')
+    const r = sessionOps.adopt(h.sessionId, e.sender)
+    if (!r) throw new Error('That session has already ended.')
+    return { sessionId: h.sessionId, snapshot: h.snapshot, ...r }
   })
 }
 
 app.whenReady().then(() => {
+  ensureNpmOnPath()
   registerIpc()
   createWindow()
   app.on('activate', () => BrowserWindow.getAllWindows().length === 0 && createWindow())

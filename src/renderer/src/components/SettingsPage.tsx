@@ -1,6 +1,6 @@
 import { Bot, FolderTree, Info, KeyRound, Monitor, Palette, Plus, RotateCcw, Search, Server, Trash2, X } from 'lucide-react'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import type { AiProvider } from '@shared/ai'
+import { CLI_AGENTS, type AiProvider } from '@shared/ai'
 import type { Credential, Settings, ShellProfile, TrashEntry } from '@shared/types'
 import { AiProviders } from './AiProviders'
 import { errText } from './ui'
@@ -223,6 +223,7 @@ export function SettingsPage(p: Props) {
           <>
             {shown.length > 0 && <div className="set-group">{renderRows(shown)}</div>}
             {p.section === 'credentials' && <Credentials credentials={p.credentials} onChanged={p.onCredentialsChanged} onDelete={p.onDeleteCredential} />}
+            {p.section === 'ai' && <AgentTabs settings={s} onChange={set} />}
             {p.section === 'ai' && <AiProviders providers={p.providers} onChange={p.onProvidersChanged} onRemove={p.onRemoveProvider} />}
             {p.section === 'trash' && <Trash version={p.trashVersion} onRestored={p.onRestored} />}
             {p.section === 'about' && <About />}
@@ -462,6 +463,63 @@ function About() {
           <span className="hint">KiriXterm sends nothing anywhere on its own. The AI chat only contacts the provider you pick, and only when you send a message.</span>
         </div>
       </div>
+    </div>
+  )
+}
+
+/** Which command-line agents get a tab in the AI panel, including the user's own. */
+function AgentTabs({ settings, onChange }: { settings: Settings; onChange: (p: Partial<Settings>) => void }) {
+  const [name, setName] = useState('')
+  const [command, setCommand] = useState('')
+  const on = new Set(settings.agentTabs)
+  const toggle = (id: string, v: boolean) => onChange({ agentTabs: v ? [...settings.agentTabs, id] : settings.agentTabs.filter((x) => x !== id) })
+  const all = [...CLI_AGENTS, ...settings.customAgents]
+  return (
+    <div className="set-group">
+      <div className="set-group-title">Agent tabs in the AI panel</div>
+      {all.map((a) => {
+        const custom = !CLI_AGENTS.includes(a as (typeof CLI_AGENTS)[number])
+        return (
+          <div key={a.id} className="set-row">
+            <div className="set-label">
+              <span>{a.name}</span>
+              <span className="hint">
+                {custom ? `Runs: ${a.command}` : `${(a as (typeof CLI_AGENTS)[number]).blurb ?? ''} If it isn't installed, the tab offers to install it.`}
+              </span>
+            </div>
+            {custom && (
+              <button
+                className="icon-btn"
+                title="Remove"
+                onClick={() => onChange({ customAgents: settings.customAgents.filter((x) => x.id !== a.id), agentTabs: settings.agentTabs.filter((x) => x !== a.id) })}
+              >
+                <Trash2 size={14} />
+              </button>
+            )}
+            <label className="switch">
+              <input type="checkbox" checked={on.has(a.id)} onChange={(e) => toggle(a.id, e.target.checked)} />
+              <span />
+            </label>
+          </div>
+        )
+      })}
+      <form
+        className="set-row"
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (!name.trim() || !command.trim()) return
+          const id = 'custom-' + Date.now().toString(36)
+          onChange({ customAgents: [...settings.customAgents, { id, name: name.trim(), command: command.trim() }], agentTabs: [...settings.agentTabs, id] })
+          setName('')
+          setCommand('')
+        }}
+      >
+        <input placeholder="Name, e.g. Aider" value={name} onChange={(e) => setName(e.target.value)} />
+        <input className="grow" placeholder="Command, e.g. aider --model sonnet" value={command} onChange={(e) => setCommand(e.target.value)} />
+        <button className="btn small" disabled={!name.trim() || !command.trim()}>
+          <Plus size={13} /> Add agent
+        </button>
+      </form>
     </div>
   )
 }
