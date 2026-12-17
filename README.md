@@ -9,6 +9,23 @@ Windows window buttons (with Snap Layouts). It also imports your saved sessions 
 - **Tabs and split panes** (`Ctrl+Shift+D` splits the current tab into a second connection side by side) for SSH and local shells (PowerShell 7, Windows PowerShell, CMD, WSL, Git Bash are detected).
 - **SSH** with password, private key, SSH agent (Windows OpenSSH agent) and keyboard-interactive / 2FA prompts.
   Host keys are checked trust-on-first-use, with a loud warning if a server's key changes.
+- **Network devices** (Cisco, Aruba and other gear):
+  - **Serial console** on any COM port (USB console cable or console server), with baud rate, data bits, parity, stop bits and
+    flow control. `Ctrl+Shift+B` (or **Break** in the status bar) sends a break for ROMMON or the boot menu. Unplugging the cable
+    says so instead of failing silently.
+  - **Telnet** with the usual option negotiation (terminal type, window size, server echo).
+  - **Automatic login** on Telnet and serial: the host's saved username and password answer the device's `Username:` and
+    `Password:` prompts, once each.
+  - **Enable password**: pick a shared credential (the username can be empty) on a host or folder, then press `Ctrl+Shift+E`
+    (or **Enable** in the status bar) after typing `enable`. The password goes straight to the device.
+  - **Older SSH algorithms** (`diffie-hellman-group1/14-sha1`, `ssh-rsa`, `ssh-dss`, CBC ciphers, `hmac-sha1/md5`) for older IOS,
+    ASA and ProCurve devices, switched on in Settings, per folder or per host. Modern algorithms are still tried first. If a
+    device can't agree on algorithms, the error says where to turn this on.
+  - **Per-host and per-folder settings** in the host and folder editors (Advanced settings): character set (UTF-8, Latin-1,
+    Windows-1252), Backspace sends DEL or ^H, terminal type, keepalive, timeout, font, size, cursor and scrollback. Anything left
+    as Inherited comes from the folder above, then from Settings.
+  - **Press Enter to reconnect** after a connection drops, in the same tab.
+  - Serial sessions imported from PuTTY and SecureCRT keep their speed and line settings.
 - **Saved hosts in nested folders** (imported paths like `Team 2 / Site / IDFS` become a real tree), with drag and drop,
   folder colours and login defaults, favorites, recent hosts, search, and a breadcrumb in the status bar showing where the
   current host lives. Hosts imported by older versions are converted automatically.
@@ -46,8 +63,9 @@ Windows window buttons (with Snap Layouts). It also imports your saved sessions 
 
 ## Not yet
 
-Port forwarding, more than two panes, SFTP rename/delete, jump hosts (imported but not used yet), serial/telnet/RDP connections
-(imported and shown, but can't connect yet), snippets, keychain, logging, sync, Termius import, auto-update, code signing.
+Port forwarding, more than two panes, SFTP rename/delete, jump hosts (imported but not used yet), RDP and VNC connections
+(imported and shown, but can't connect yet), session logging, keyword highlighting, send to many sessions, snippets, logon
+scripts, keychain, sync, Termius import, auto-update, code signing.
 
 ## Get the installer
 
@@ -58,8 +76,8 @@ The installer isn't code-signed yet, so Windows SmartScreen will warn you: click
 
 ## Run from source on Windows
 
-You only need Node.js 22 or newer. No Visual Studio or C++ tools are required: the terminal module (`node-pty`)
-ships prebuilt Windows binaries.
+You only need Node.js 22 or newer. No Visual Studio or C++ tools are required: the terminal module (`node-pty`) and the
+serial port module (`serialport`) ship prebuilt Windows binaries.
 
 ```powershell
 npm.cmd install        # in PowerShell use npm.cmd, or allow scripts once with:

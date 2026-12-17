@@ -154,6 +154,11 @@ export function SettingsPage(p: Props) {
     { section: 'connections', label: 'Connection timeout', keywords: 'ssh', control: num('connectTimeoutSec', 5, 120, 5, 'seconds') },
     { section: 'connections', label: 'Default username', hint: 'For hosts with no username of their own.', keywords: 'user login', control: text('defaultUsername', 'Ask the server') },
     { section: 'connections', label: 'Offer to save passwords', hint: 'After you type a password to connect, ask whether to save it for next time.', keywords: 'credentials remember', control: toggle('offerSavePassword') },
+    { section: 'connections', label: 'Allow older SSH algorithms', hint: 'For older switches, routers and firewalls (for example IOS 12, ASA, ProCurve) that only offer diffie-hellman-group1-sha1, ssh-rsa or CBC ciphers. Modern algorithms are still tried first. You can also turn this on for one host or folder.', keywords: 'legacy cipher kex cisco aruba diffie-hellman cbc', control: toggle('legacySsh') },
+    { section: 'connections', label: 'Log in automatically on Telnet and serial', hint: 'Answer Username and Password prompts with the host’s saved login, once each.', keywords: 'console autologin aruba cisco', control: toggle('autoLogin') },
+    { section: 'connections', label: 'Terminal type', hint: 'Sent to SSH and Telnet servers. Some older devices want vt100.', keywords: 'term xterm vt100 emulation', control: text('terminalType', 'xterm-256color') },
+    { section: 'connections', label: 'Character set', keywords: 'encoding latin-1 utf-8 charset', control: seg('encoding', [['utf-8', 'UTF-8'], ['latin1', 'Latin-1'], ['windows-1252', 'Windows-1252']]) },
+    { section: 'connections', label: 'Backspace key sends', hint: 'Some devices erase with ^H instead of DEL.', keywords: 'delete ctrl-h erase', control: seg('backspace', [['del', 'DEL (^?)'], ['ctrl-h', 'Ctrl+H (^H)']]) },
 
     // AI
     { section: 'ai', label: 'Terminal lines sent as context', hint: 'When “Include terminal output” is ticked in the AI chat. A selection is sent instead when there is one.', keywords: 'privacy context', control: num('aiContextLines', 10, 500, 10, 'lines') }
@@ -312,7 +317,7 @@ export function CredentialEditor({ cred, onClose, onSaved }: { cred: Credential;
         <div className="grid2">
           <label>
             Username
-            <input value={c.username ?? ''} onChange={(e) => setC({ ...c, username: e.target.value || undefined })} placeholder="admin" />
+            <input value={c.username ?? ''} onChange={(e) => setC({ ...c, username: e.target.value || undefined })} placeholder="Empty for an enable password" />
           </label>
           <label>
             Type

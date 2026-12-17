@@ -1,0 +1,96 @@
+import { ENCODINGS, type HostOptions } from '@shared/types'
+
+/**
+ * Per-host or per-folder settings. Every field starts as "Inherited": the value then comes from the
+ * folder above, or from Settings.
+ */
+export function HostOptionsEditor({ value, onChange, showLogin = true }: { value?: HostOptions; onChange: (o: HostOptions | undefined) => void; showLogin?: boolean }) {
+  const o = value ?? {}
+  const set = <K extends keyof HostOptions>(k: K, v: HostOptions[K] | undefined) => {
+    const next = { ...o, [k]: v }
+    if (v === undefined || v === '') delete next[k]
+    onChange(Object.keys(next).length ? next : undefined)
+  }
+  const tri = (k: 'legacySsh' | 'autoLogin') => (
+    <select value={o[k] === undefined ? '' : o[k] ? 'on' : 'off'} onChange={(e) => set(k, e.target.value === '' ? undefined : e.target.value === 'on')}>
+      <option value="">Inherited</option>
+      <option value="on">On</option>
+      <option value="off">Off</option>
+    </select>
+  )
+  const num = (k: 'keepaliveSec' | 'connectTimeoutSec' | 'fontSize' | 'scrollback', placeholder = 'Inherited') => (
+    <input type="number" value={o[k] ?? ''} placeholder={placeholder} onChange={(e) => set(k, e.target.value === '' ? undefined : Math.max(0, Number(e.target.value)))} />
+  )
+  const count = Object.keys(o).length
+
+  return (
+    <details className="options-editor" open={count > 0 || undefined}>
+      <summary>Advanced settings{count ? ` (${count} changed)` : ''}</summary>
+      <span className="hint">Anything left as Inherited comes from the folder above, or from Settings.</span>
+      <div className="grid2">
+        <label>
+          Older SSH algorithms
+          {tri('legacySsh')}
+        </label>
+        {showLogin && (
+          <label>
+            Auto login (Telnet, serial)
+            {tri('autoLogin')}
+          </label>
+        )}
+        <label>
+          Character set
+          <select value={o.encoding ?? ''} onChange={(e) => set('encoding', (e.target.value || undefined) as HostOptions['encoding'])}>
+            <option value="">Inherited</option>
+            {ENCODINGS.map((x) => (
+              <option key={x.id} value={x.id}>
+                {x.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Backspace sends
+          <select value={o.backspace ?? ''} onChange={(e) => set('backspace', (e.target.value || undefined) as HostOptions['backspace'])}>
+            <option value="">Inherited</option>
+            <option value="del">DEL (^?)</option>
+            <option value="ctrl-h">Ctrl+H (^H)</option>
+          </select>
+        </label>
+        <label>
+          Terminal type
+          <input value={o.terminalType ?? ''} placeholder="Inherited" onChange={(e) => set('terminalType', e.target.value.trim() || undefined)} />
+        </label>
+        <label>
+          Keepalive (seconds)
+          {num('keepaliveSec')}
+        </label>
+        <label>
+          Connection timeout (seconds)
+          {num('connectTimeoutSec')}
+        </label>
+        <label>
+          Font size
+          {num('fontSize')}
+        </label>
+        <label>
+          Font
+          <input value={o.fontFamily ?? ''} placeholder="Inherited" onChange={(e) => set('fontFamily', e.target.value || undefined)} />
+        </label>
+        <label>
+          Scrollback (lines)
+          {num('scrollback')}
+        </label>
+        <label>
+          Cursor
+          <select value={o.cursorStyle ?? ''} onChange={(e) => set('cursorStyle', (e.target.value || undefined) as HostOptions['cursorStyle'])}>
+            <option value="">Inherited</option>
+            <option value="bar">Bar</option>
+            <option value="block">Block</option>
+            <option value="underline">Underline</option>
+          </select>
+        </label>
+      </div>
+    </details>
+  )
+}

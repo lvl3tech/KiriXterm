@@ -4,9 +4,10 @@ import { WebLinksAddon } from '@xterm/addon-web-links'
 import { Terminal } from '@xterm/xterm'
 import { KeyRound } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import type { SaveOffer, SessionStatus, Settings, TabKind } from '@shared/types'
+import { TERMINAL_OPTION_KEYS, type HostOptions, type SaveOffer, type SessionStatus, type Settings, type TabKind } from '@shared/types'
 import { handedOff, terminals } from '../terminals'
 import { darkTerm, lightTerm } from '../theme'
+import { errText } from './ui'
 
 export interface TabSpec {
   id: string
@@ -44,10 +45,20 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
   const [pasteAsk, setPasteAsk] = useState<string>()
   const [saveError, setSaveError] = useState<string>()
   const [bell, setBell] = useState(false)
+  const [notice, setNotice] = useState<string>()
+  /** A host's own (or its folder's) font, size and scrollback, over the global settings. */
+  const [hostLook, setHostLook] = useState<Partial<HostOptions>>()
   const sidRef = useRef<string>(undefined)
+  const look: Settings = { ...settings, ...hostLook }
   // Event handlers set up once read the latest settings through this ref.
-  const settingsRef = useRef(settings)
-  settingsRef.current = settings
+  const settingsRef = useRef(look)
+  settingsRef.current = look
+  const noticeTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const flash = (text: string) => {
+    setNotice(text)
+    clearTimeout(noticeTimer.current)
+    noticeTimer.current = setTimeout(() => setNotice(undefined), 6000)
+  }
 
   useEffect(() => {
     const term = new Terminal({
@@ -69,15 +80,27 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
     fit.fit()
     termRef.current = term
     fitRef.current = fit
-    const entry: { term: Terminal; sessionId?: string; paste?: (t: string) => void; serialize?: () => string } = {
+    const entry: NonNullable<ReturnType<typeof terminals.get>> = {
       term,
       serialize: () => serializer.serialize({ scrollback: Math.min(settingsRef.current.scrollback, 5000) })
     }
     terminals.set(tab.id, entry)
 
+    if (tab.kind === 'host')
+      window.kiri.hosts
+        .effective(tab.target)
+        .then((o) => {
+          const pick: Partial<HostOptions> = {}
+          for (const k of TERMINAL_OPTION_KEYS) if (o[k] !== undefined) (pick as Record<string, unknown>)[k] = o[k]
+          setHostLook(pick)
+        })
+        .catch(() => {})
+
     // Answers to password / host-key prompts are typed into the terminal, like OpenSSH.
     let prompt: { echo: boolean; buf: string } | undefined
     let sessionId: string | undefined
+    /** The host's connection ended; Enter opens it again in this tab. */
+    let ended = false
     const offs: (() => void)[] = []
     const h = window.kiri
 
@@ -94,7 +117,13 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
         route(sid, () => {
           onStatus(tab.id, status)
           setBanner(status === 'connected' ? undefined : { status, message })
-          if (status === 'closed' || status === 'error') term.write(`\r\n\x1b[90m[${message ?? status}]\x1b[0m\r\n`)
+          if (status === 'closed' || status === 'error') {
+            term.write(`\r\n\x1b[90m[${message ?? status}]\x1b[0m\r\n`)
+            if (tab.kind === 'host') {
+              ended = true
+              term.write('\x1b[90mPress Enter to reconnect.\x1b[0m\r\n')
+            }
+          }
         })
       ),
       h.session.onPrompt((sid, text, echo) =>
@@ -149,6 +178,15 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
     offs.push(() => selDisp.dispose(), () => bellDisp.dispose())
 
     const input = term.onData((d) => {
+      if (ended) {
+        if (d === '\r') {
+          ended = false
+          prompt = undefined
+          term.write('\r\n')
+          connect(h.session.open(tab.target, term.cols, term.rows))
+        }
+        return
+      }
       if (!sessionId) return
       if (prompt) {
         if (d === '\r') {
@@ -187,17 +225,56 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
           : tab.kind === 'install'
             ? h.ai.installAgent(tab.target, cols, rows)
             : h.session.openLocal(tab.target, cols, rows)
-    open
-      .then((sid) => {
+    const connect = (p: Promise<string>) => {
+      sessionId = undefined
+      sidRef.current = undefined
+      entry.sessionId = undefined
+      early.length = 0
+      p.then((sid) => {
         sessionId = sid
         sidRef.current = sid
         entry.sessionId = sid
         for (const e of early.splice(0)) if (e.sid === sid) e.run()
-      })
-      .catch((e: Error) => {
-        term.write(`\x1b[31m${e.message}\x1b[0m\r\n`)
+      }).catch((e: Error) => {
+        term.write(`\x1b[31m${errText(e)}\x1b[0m\r\n`)
         onStatus(tab.id, 'error')
+        if (tab.kind === 'host') {
+          ended = true
+          term.write('\x1b[90mPress Enter to try again.\x1b[0m\r\n')
+        }
       })
+    }
+    connect(open)
+
+    // Network gear shortcuts: Ctrl+Shift+E types the enable password, Ctrl+Shift+B sends a serial break.
+    entry.sendEnable = () => {
+      if (!sessionId) return
+      h.session.sendEnable(sessionId).then((err) => err && flash(err))
+      term.focus()
+    }
+    entry.sendBreak = () => {
+      if (!sessionId) return
+      h.session
+        .sendBreak(sessionId)
+        .then(() => flash('Break sent.'))
+        .catch((e: Error) => flash(errText(e)))
+      term.focus()
+    }
+    term.attachCustomKeyEventHandler((ev) => {
+      if (ev.type !== 'keydown' || !ev.ctrlKey || !ev.shiftKey || ev.altKey) return true
+      const k = ev.key.toLowerCase()
+      if (k === 'e' && tab.kind === 'host') {
+        ev.preventDefault()
+        entry.sendEnable?.()
+        return false
+      }
+      if (k === 'b' && tab.kind === 'host') {
+        ev.preventDefault()
+        entry.sendBreak?.()
+        return false
+      }
+      return true
+    })
 
     onSize?.(tab.id, term.cols, term.rows)
     const resize = term.onResize(({ cols, rows }) => {
@@ -226,14 +303,15 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
     const t = termRef.current
     if (!t) return
     t.options.theme = dark ? darkTerm : lightTerm
-    t.options.fontFamily = settings.fontFamily
-    t.options.fontSize = settings.fontSize
-    t.options.cursorStyle = settings.cursorStyle
-    t.options.cursorBlink = settings.cursorBlink
-    t.options.lineHeight = settings.lineHeight
-    t.options.scrollback = settings.scrollback
+    t.options.fontFamily = look.fontFamily
+    t.options.fontSize = look.fontSize
+    t.options.cursorStyle = look.cursorStyle
+    t.options.cursorBlink = look.cursorBlink
+    t.options.lineHeight = look.lineHeight
+    t.options.scrollback = look.scrollback
     fitRef.current?.fit()
-  }, [dark, settings])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dark, settings, hostLook])
 
   useEffect(() => {
     if (active) requestAnimationFrame(() => fitRef.current?.fit())
@@ -297,6 +375,7 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
         </div>
       )}
       {saveError && <div className="term-bar warn">The password was not saved: {saveError}</div>}
+      {notice && <div className="term-bar">{notice}</div>}
       {pasteAsk !== undefined && (
         <div className="term-bar warn">
           <span>
