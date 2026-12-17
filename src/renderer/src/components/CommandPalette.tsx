@@ -1,11 +1,13 @@
 import { Monitor, Server } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import type { Host, ShellProfile } from '@shared/types'
+import type { Folder, Host, ShellProfile } from '@shared/types'
+import { pathText } from '../tree'
 
 type Item = { key: string; label: string; sub?: string; icon: 'host' | 'shell'; run: () => void }
 
-export function CommandPalette({ hosts, shells, onConnect, onOpenShell, onClose }: {
+export function CommandPalette({ hosts, folders, shells, onConnect, onOpenShell, onClose }: {
   hosts: Host[]
+  folders: Folder[]
   shells: ShellProfile[]
   onConnect: (h: Host) => void
   onOpenShell: (s: ShellProfile) => void
@@ -13,14 +15,18 @@ export function CommandPalette({ hosts, shells, onConnect, onOpenShell, onClose 
 }) {
   const [q, setQ] = useState('')
   const [sel, setSel] = useState(0)
+  const byId = useMemo(() => new Map(folders.map((f) => [f.id, f])), [folders])
   const items = useMemo<Item[]>(() => {
     const all: Item[] = [
-      ...hosts.map((h) => ({ key: h.id, label: h.name, sub: `${h.username ? h.username + '@' : ''}${h.host ?? ''}`, icon: 'host' as const, run: () => onConnect(h) })),
+      ...hosts.map((h) => {
+        const path = pathText(byId, h.folderId)
+        return { key: h.id, label: h.name, sub: `${path ? path + ' · ' : ''}${h.username ? h.username + '@' : ''}${h.host ?? ''}`, icon: 'host' as const, run: () => onConnect(h) }
+      }),
       ...shells.map((s) => ({ key: 'sh-' + s.id, label: s.name, sub: 'Local shell', icon: 'shell' as const, run: () => onOpenShell(s) }))
     ]
     const n = q.toLowerCase()
     return n ? all.filter((i) => (i.label + ' ' + (i.sub ?? '')).toLowerCase().includes(n)) : all
-  }, [q, hosts, shells, onConnect, onOpenShell])
+  }, [q, hosts, shells, onConnect, onOpenShell, byId])
 
   return (
     <div className="modal-backdrop top" onMouseDown={onClose}>

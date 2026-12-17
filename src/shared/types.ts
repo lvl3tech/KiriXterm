@@ -1,5 +1,19 @@
 import type { AiProvider, ChatMessage } from './ai'
 
+export interface ModelCheck {
+  ok: boolean
+  models: string[]
+  error?: string
+}
+
+/** Offered after a login that used a typed password. */
+export interface SaveOffer {
+  kind: 'host' | 'credential'
+  name: string
+  /** The saved password had stopped working and this would replace it. */
+  replaced: boolean
+}
+
 export type Protocol = 'ssh' | 'telnet' | 'local' | 'serial' | 'rdp' | 'sftp'
 
 export type AuthMethod = 'password' | 'key' | 'agent' | 'interactive'
@@ -8,6 +22,12 @@ export type AuthMethod = 'password' | 'key' | 'agent' | 'interactive'
 export interface Host {
   id: string
   name: string
+  /** Folder the host lives in (see Folder). Undefined means the top level. */
+  folderId?: string
+  /**
+   * Folder path from an importer, like "Team 2 / Antioch HS 93 / IDFS".
+   * Turned into real folders when hosts are saved; not kept on stored hosts.
+   */
   group?: string
   protocol: Protocol
   host?: string
@@ -18,6 +38,15 @@ export interface Host {
   keyPath?: string
   /** Set when a password is kept in the encrypted vault. Never holds the password itself. */
   hasSavedPassword?: boolean
+  /** A shared credential (login and password or key) used instead of the host's own. */
+  credentialId?: string
+  /** The user chose "Never for this host" when offered to save a password. */
+  neverSavePassword?: boolean
+  favorite?: boolean
+  /** Epoch ms of the last connect, for "recent" sorting. */
+  lastUsed?: number
+  /** Position for manual sorting inside its folder. */
+  order?: number
   /** For local shells: the executable (pwsh.exe, cmd.exe, wsl.exe, ...). */
   shell?: string
   shellArgs?: string[]
@@ -26,6 +55,46 @@ export interface Host {
   tags?: string[]
   /** Which app this was imported from, if any. */
   source?: ImportSource
+}
+
+/** A folder in the host tree. Folders nest through parentId. */
+export interface Folder {
+  id: string
+  name: string
+  parentId?: string
+  color?: string
+  order?: number
+  /** Defaults that new hosts in this folder (and hosts with no value of their own) use. */
+  defaults?: { username?: string; credentialId?: string }
+}
+
+/** A reusable login: a username plus a saved password, or a key file. */
+export interface Credential {
+  id: string
+  name: string
+  username?: string
+  kind: 'password' | 'key'
+  keyPath?: string
+  /** A password or key passphrase is kept in the encrypted vault. */
+  hasSecret?: boolean
+}
+
+export type TrashKind = 'host' | 'folder' | 'credential' | 'aiProvider'
+
+/** An entry in Recently deleted. Kept 30 days, then removed for good. */
+export interface TrashEntry {
+  id: string
+  kind: TrashKind
+  name: string
+  /** For example "12 hosts, 2 folders". */
+  detail?: string
+  deletedAt: number
+}
+
+/** What deleting a folder would remove, for the confirmation dialog. */
+export interface FolderStats {
+  hosts: number
+  folders: number
 }
 
 export type ImportSource = 'putty' | 'mobaxterm' | 'tabby' | 'openssh' | 'winscp' | 'securecrt' | 'termius'
@@ -54,19 +123,67 @@ export interface RemoteEntry {
 export type SessionStatus = 'connecting' | 'connected' | 'closed' | 'error'
 
 export interface Settings {
+  // Appearance
   theme: 'system' | 'light' | 'dark'
+  accent: string
+  /** UI text size in px (terminal text has its own size). */
+  uiFontSize: number
+  density: 'comfortable' | 'compact'
+  sidebarWidth: number
+  showStatusBar: boolean
+  restoreTabs: boolean
+  vibrancy: 'none' | 'acrylic' | 'mica'
+  // Hosts
+  hostSort: 'name' | 'recent' | 'manual'
+  // Terminal
   fontFamily: string
   fontSize: number
+  lineHeight: number
   cursorStyle: 'block' | 'bar' | 'underline'
-  vibrancy: 'none' | 'acrylic' | 'none'
+  cursorBlink: boolean
+  scrollback: number
+  copyOnSelect: boolean
+  rightClickPaste: boolean
+  multilinePasteWarning: boolean
+  bell: 'none' | 'flash' | 'sound'
+  defaultShell: string
+  confirmCloseConnected: boolean
+  // Connections
+  keepaliveSec: number
+  connectTimeoutSec: number
+  defaultUsername: string
+  offerSavePassword: boolean
+  // AI
+  aiContextLines: number
 }
 
 export const DEFAULT_SETTINGS: Settings = {
   theme: 'system',
+  accent: '#7c5cff',
+  uiFontSize: 13,
+  density: 'comfortable',
+  sidebarWidth: 272,
+  showStatusBar: true,
+  restoreTabs: false,
+  vibrancy: 'none',
+  hostSort: 'name',
   fontFamily: '"Cascadia Code", "JetBrains Mono", Consolas, monospace',
   fontSize: 14,
+  lineHeight: 1.15,
   cursorStyle: 'bar',
-  vibrancy: 'none'
+  cursorBlink: true,
+  scrollback: 10000,
+  copyOnSelect: false,
+  rightClickPaste: true,
+  multilinePasteWarning: true,
+  bell: 'flash',
+  defaultShell: '',
+  confirmCloseConnected: true,
+  keepaliveSec: 15,
+  connectTimeoutSec: 20,
+  defaultUsername: '',
+  offerSavePassword: true,
+  aiContextLines: 60
 }
 
 /** The API the preload script exposes on window.kiri. */
@@ -74,7 +191,27 @@ export interface KiriApi {
   hosts: {
     list(): Promise<Host[]>
     save(host: Host, password?: string): Promise<Host>
-    remove(id: string): Promise<void>
+    remove(id: string): Promise<TrashEntry | undefined>
+    move(id: string, folderId?: string, beforeId?: string): Promise<boolean>
+  }
+  folders: {
+    list(): Promise<Folder[]>
+    save(f: Folder): Promise<Folder>
+    stats(id: string): Promise<FolderStats>
+    remove(id: string, mode: 'moveUp' | 'all'): Promise<TrashEntry | undefined>
+    move(id: string, parentId?: string, beforeId?: string): Promise<boolean>
+  }
+  credentials: {
+    list(): Promise<Credential[]>
+    save(c: Credential, secret?: string): Promise<Credential>
+    usage(id: string): Promise<number>
+    remove(id: string): Promise<TrashEntry | undefined>
+  }
+  trash: {
+    list(): Promise<TrashEntry[]>
+    restore(id: string): Promise<boolean>
+    /** Deletes one entry for good, or empties the bin when no id is given. */
+    purge(id?: string): Promise<void>
   }
   import: {
     detect(): Promise<{ source: ImportSource; label: string; available: boolean; path?: string }[]>
@@ -92,6 +229,9 @@ export interface KiriApi {
     onStatus(cb: (sessionId: string, status: SessionStatus, message?: string) => void): () => void
     onPrompt(cb: (sessionId: string, prompt: string, echo: boolean) => void): () => void
     answerPrompt(sessionId: string, answer: string): void
+    onOfferSave(cb: (sessionId: string, offer: SaveOffer) => void): () => void
+    /** Resolves to an error message if saving failed. */
+    answerSave(sessionId: string, choice: 'save' | 'later' | 'never'): Promise<string | undefined>
   }
   sftp: {
     list(sessionId: string, dir: string): Promise<{ path: string; entries: RemoteEntry[] }>
@@ -107,7 +247,13 @@ export interface KiriApi {
   ai: {
     providers(): Promise<AiProvider[]>
     saveProvider(p: AiProvider, apiKey?: string): Promise<AiProvider>
-    removeProvider(id: string): Promise<void>
+    removeProvider(id: string): Promise<TrashEntry | undefined>
+    /** Tests a key and URL by listing models. With an id and no key, uses the saved key. */
+    models(p: AiProvider, apiKey?: string): Promise<ModelCheck>
+    detectLocal(): Promise<{ preset: string; baseUrl: string; models: string[] }[]>
+    envKeys(): Promise<{ env: string; preset: string }[]>
+    /** Adds the preset's provider using the key from an environment variable. */
+    importEnvKey(env: string): Promise<AiProvider | undefined>
     chat(providerId: string, messages: ChatMessage[]): Promise<string>
     cancel(requestId: string): void
     onChunk(cb: (requestId: string, text: string) => void): () => void
@@ -117,5 +263,6 @@ export interface KiriApi {
     openAgent(agentId: string, cols: number, rows: number): Promise<string>
   }
   settings: { get(): Promise<Settings>; set(s: Partial<Settings>): Promise<Settings> }
+  app: { openExternal(url: string): void; version(): Promise<string> }
   window: { minimize(): void; maximize(): void; close(): void; setTheme(dark: boolean): void; platform: string }
 }

@@ -1,6 +1,6 @@
-import { Bot, Copy, CornerDownLeft, Plus, Send, Settings2, Square, Trash2, X } from 'lucide-react'
+import { Bot, Copy, CornerDownLeft, Plus, Send, Settings2, Square, X } from 'lucide-react'
 import { Fragment, useEffect, useRef, useState } from 'react'
-import { AI_PRESETS, CLI_AGENTS, type AiProvider, type ChatMessage } from '@shared/ai'
+import { CLI_AGENTS, type AiProvider, type ChatMessage } from '@shared/ai'
 import type { Settings } from '@shared/types'
 import { insertIntoTerminal, readContext } from '../terminals'
 import { TerminalView } from './TerminalView'
@@ -9,12 +9,14 @@ interface Props {
   activeTabId?: string
   dark: boolean
   settings: Settings
+  providers: AiProvider[]
+  onOpenSettings: () => void
   onClose: () => void
 }
 
 type View = 'chat' | (typeof CLI_AGENTS)[number]['id']
 
-export function AiPanel({ activeTabId, dark, settings, onClose }: Props) {
+export function AiPanel({ activeTabId, dark, settings, providers, onOpenSettings, onClose }: Props) {
   const [view, setView] = useState<View>('chat')
   // CLI agents start on first open and then stay running while the panel is open.
   const [started, setStarted] = useState<Set<string>>(new Set())
@@ -45,7 +47,7 @@ export function AiPanel({ activeTabId, dark, settings, onClose }: Props) {
       </div>
       <div className="ai-body">
         <div style={{ display: view === 'chat' ? 'flex' : 'none' }} className="ai-chat-wrap">
-          <Chat activeTabId={activeTabId} />
+          <Chat activeTabId={activeTabId} providers={providers} contextLines={settings.aiContextLines} onOpenSettings={onOpenSettings} />
         </div>
         {CLI_AGENTS.filter((a) => started.has(a.id)).map((a) => (
           <div key={a.id} className="ai-agent" style={{ display: view === a.id ? 'block' : 'none' }}>
@@ -66,27 +68,18 @@ export function AiPanel({ activeTabId, dark, settings, onClose }: Props) {
   )
 }
 
-function Chat({ activeTabId }: { activeTabId?: string }) {
-  const [providers, setProviders] = useState<AiProvider[]>([])
+function Chat({ activeTabId, providers, contextLines, onOpenSettings }: { activeTabId?: string; providers: AiProvider[]; contextLines: number; onOpenSettings: () => void }) {
   const [providerId, setProviderId] = useState<string>(() => localStorage.getItem('ai.provider') ?? '')
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [input, setInput] = useState('')
   const [withContext, setWithContext] = useState(true)
   const [pending, setPending] = useState<string>()
   const [error, setError] = useState<string>()
-  const [showSettings, setShowSettings] = useState(false)
   const scroller = useRef<HTMLDivElement>(null)
 
-  const reload = () =>
-    window.kiri.ai.providers().then((p) => {
-      setProviders(p)
-      if (!p.find((x) => x.id === providerId) && p[0]) setProviderId(p[0].id)
-      if (p.length === 0) setShowSettings(true)
-    })
   useEffect(() => {
-    reload()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+    if (!providers.find((x) => x.id === providerId) && providers[0]) setProviderId(providers[0].id)
+  }, [providers, providerId])
   useEffect(() => localStorage.setItem('ai.provider', providerId), [providerId])
 
   useEffect(() => {
@@ -117,7 +110,7 @@ function Chat({ activeTabId }: { activeTabId?: string }) {
     const text = input.trim()
     if (!text || pending) return
     setError(undefined)
-    const ctx = withContext ? readContext(activeTabId) : ''
+    const ctx = withContext ? readContext(activeTabId, contextLines) : ''
     const content = ctx ? `${text}\n\nTerminal output:\n\`\`\`\n${ctx}\n\`\`\`` : text
     const next: ChatMessage[] = [...messages, { role: 'user', content }]
     setMessages([...next, { role: 'assistant', content: '' }])
@@ -130,7 +123,18 @@ function Chat({ activeTabId }: { activeTabId?: string }) {
     }
   }
 
-  if (showSettings) return <ProviderSettings providers={providers} onChange={reload} onDone={() => setShowSettings(false)} />
+  if (providers.length === 0)
+    return (
+      <div className="ai-chat">
+        <div className="empty">
+          <Bot size={28} />
+          <p>Connect an AI provider to start. Claude, OpenAI, DeepSeek, Kimi, GLM, Qwen, OpenRouter and local models through Ollama or LM Studio are all one click away.</p>
+          <button className="btn primary" onClick={onOpenSettings}>
+            Connect a provider
+          </button>
+        </div>
+      </div>
+    )
 
   return (
     <div className="ai-chat">
@@ -142,7 +146,7 @@ function Chat({ activeTabId }: { activeTabId?: string }) {
             </option>
           ))}
         </select>
-        <button className="icon-btn" title="AI providers" onClick={() => setShowSettings(true)}>
+        <button className="icon-btn" title="AI providers (Settings)" onClick={onOpenSettings}>
           <Settings2 size={15} />
         </button>
         <button className="icon-btn" title="New chat" onClick={() => setMessages([])}>
@@ -223,95 +227,5 @@ function MessageBody({ text, tabId }: { text: string; tabId?: string }) {
         )
       )}
     </>
-  )
-}
-
-function ProviderSettings({ providers, onChange, onDone }: { providers: AiProvider[]; onChange: () => void; onDone: () => void }) {
-  const [editing, setEditing] = useState<AiProvider>()
-  const [key, setKey] = useState('')
-
-  async function save() {
-    if (!editing) return
-    await window.kiri.ai.saveProvider(editing, key || undefined)
-    setEditing(undefined)
-    setKey('')
-    onChange()
-  }
-
-  if (editing)
-    return (
-      <div className="ai-settings">
-        <h3>{editing.id ? 'Edit provider' : 'Add provider'}</h3>
-        <label>
-          Name
-          <input value={editing.name} onChange={(e) => setEditing({ ...editing, name: e.target.value })} />
-        </label>
-        <label>
-          API type
-          <select value={editing.kind} onChange={(e) => setEditing({ ...editing, kind: e.target.value as AiProvider['kind'] })}>
-            <option value="openai">OpenAI-compatible</option>
-            <option value="anthropic">Anthropic</option>
-          </select>
-        </label>
-        <label>
-          Base URL
-          <input value={editing.baseUrl} onChange={(e) => setEditing({ ...editing, baseUrl: e.target.value })} placeholder="https://…/v1" />
-        </label>
-        <label>
-          Model
-          <input value={editing.model} onChange={(e) => setEditing({ ...editing, model: e.target.value })} placeholder="Model name from the provider's docs" />
-        </label>
-        <label>
-          API key {editing.hasKey && <span className="muted">(saved, leave blank to keep)</span>}
-          <input type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder={editing.baseUrl.includes('localhost') ? 'Not needed for local models' : ''} />
-          <span className="hint">Stored encrypted with Windows DPAPI.</span>
-        </label>
-        <div className="modal-actions">
-          <button className="btn" onClick={() => setEditing(undefined)}>
-            Cancel
-          </button>
-          <span className="spacer" />
-          <button className="btn primary" onClick={save}>
-            Save
-          </button>
-        </div>
-      </div>
-    )
-
-  return (
-    <div className="ai-settings">
-      <h3>AI providers</h3>
-      {providers.map((p) => (
-        <div key={p.id} className="import-row">
-          <div>
-            <div className="row-name">{p.name}</div>
-            <div className="row-sub">
-              {p.model || 'no model set'} · {p.hasKey ? 'key saved' : 'no key'}
-            </div>
-          </div>
-          <span className="spacer" />
-          <button className="btn" onClick={() => setEditing(p)}>
-            Edit
-          </button>
-          <button className="icon-btn" title="Remove" onClick={() => window.kiri.ai.removeProvider(p.id).then(onChange)}>
-            <Trash2 size={14} />
-          </button>
-        </div>
-      ))}
-      <div className="section-title">Add</div>
-      <div className="preset-grid">
-        {AI_PRESETS.map((p) => (
-          <button key={p.name} className="btn" onClick={() => setEditing({ ...p, id: '' })}>
-            {p.name}
-          </button>
-        ))}
-      </div>
-      <div className="modal-actions">
-        <span className="spacer" />
-        <button className="btn primary" disabled={providers.length === 0} onClick={onDone}>
-          Done
-        </button>
-      </div>
-    </div>
   )
 }

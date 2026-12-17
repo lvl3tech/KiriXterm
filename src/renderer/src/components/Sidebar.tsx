@@ -1,16 +1,47 @@
-import { ChevronDown, ChevronRight, Download, Monitor, Pencil, Plus, Search, Trash2 } from 'lucide-react'
-import { useMemo, useState } from 'react'
-import type { Host, ShellProfile } from '@shared/types'
+import {
+  ChevronDown,
+  ChevronRight,
+  ChevronsDownUp,
+  Copy,
+  Download,
+  Folder as FolderIcon,
+  FolderOpen,
+  FolderPlus,
+  History,
+  Monitor,
+  Pencil,
+  Play,
+  Plus,
+  Search,
+  Star,
+  Trash2
+} from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react'
+import type { Folder, Host, Settings, ShellProfile } from '@shared/types'
+import { buildTree, countHosts, pathTo, ROOT, type Tree } from '../tree'
+import { ContextMenu, type MenuItem } from './ui'
 
 interface Props {
   hosts: Host[]
+  folders: Folder[]
   shells: ShellProfile[]
+  settings: Settings
   /** host id -> live state, from the open tabs */
   live: Record<string, 'connected' | 'connecting'>
+  /** The host in the focused tab; its folder path is highlighted. */
+  activeHostId?: string
+  /** Bumped to expand and scroll to a folder or host (from the breadcrumb). */
+  reveal?: { id: string; n: number }
   onConnect: (h: Host) => void
   onOpenShell: (s: ShellProfile) => void
-  onEdit: (h?: Host) => void
-  onDelete: (h: Host) => void
+  onEditHost: (h?: Host, folderId?: string) => void
+  onDuplicateHost: (h: Host) => void
+  onDeleteHost: (h: Host) => void
+  onToggleFavorite: (h: Host) => void
+  onEditFolder: (f?: Folder, parentId?: string) => void
+  onDeleteFolder: (f: Folder) => void
+  onMoveHost: (id: string, folderId?: string, beforeId?: string) => void
+  onMoveFolder: (id: string, parentId?: string, beforeId?: string) => void
   onImport: () => void
 }
 
@@ -18,7 +49,7 @@ const PALETTE = ['#ff8fa3', '#ffc46b', '#7ee2a8', '#6fc3ff', '#b9a6ff', '#ff9f6b
 export function hostColor(h: Host) {
   if (h.color) return h.color
   let n = 0
-  for (const c of h.group ?? h.name) n = (n * 31 + c.charCodeAt(0)) >>> 0
+  for (const c of h.folderId ?? h.name) n = (n * 31 + c.charCodeAt(0)) >>> 0
   return PALETTE[n % PALETTE.length]
 }
 export function initials(name: string) {
@@ -28,88 +59,348 @@ export function initials(name: string) {
   return (a + b).toUpperCase()
 }
 
-export function Sidebar({ hosts, shells, live, onConnect, onOpenShell, onEdit, onDelete, onImport }: Props) {
-  const [q, setQ] = useState('')
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
+type Drag = { type: 'host' | 'folder'; id: string }
+const DND = 'application/x-kiri-item'
 
-  const groups = useMemo(() => {
-    const needle = q.trim().toLowerCase()
-    const match = (h: Host) =>
-      !needle || [h.name, h.host, h.username, h.group, ...(h.tags ?? [])].some((v) => v?.toLowerCase().includes(needle))
-    const map = new Map<string, Host[]>()
-    for (const h of hosts.filter(match).sort((a, b) => a.name.localeCompare(b.name))) {
-      const g = h.group || 'Hosts'
-      map.set(g, [...(map.get(g) ?? []), h])
+function useStoredSet(key: string) {
+  const [set, setSet] = useState<Set<string>>(() => {
+    try {
+      return new Set(JSON.parse(localStorage.getItem(key) ?? '[]') as string[])
+    } catch {
+      return new Set()
     }
-    return [...map.entries()].sort(([a], [b]) => (a === 'Hosts' ? -1 : b === 'Hosts' ? 1 : a.localeCompare(b)))
-  }, [hosts, q])
+  })
+  useEffect(() => localStorage.setItem(key, JSON.stringify([...set])), [key, set])
+  return [set, setSet] as const
+}
+
+export function Sidebar(p: Props) {
+  const { hosts, folders, settings, live, activeHostId } = p
+  const [q, setQ] = useState('')
+  const [open, setOpen] = useStoredSet('tree.open')
+  const [closedSections, setClosedSections] = useStoredSet('tree.sections')
+  const [menu, setMenu] = useState<{ x: number; y: number; items: (MenuItem | null)[] }>()
+  const [dropTarget, setDropTarget] = useState<string>()
+  const [flash, setFlash] = useState<string>()
+  const scroller = useRef<HTMLDivElement>(null)
+
+  const tree = useMemo(() => buildTree(folders, hosts, settings.hostSort), [folders, hosts, settings.hostSort])
+  const counts = useMemo(() => {
+    const memo = new Map<string, number>()
+    for (const f of folders) countHosts(tree, f.id, memo)
+    return memo
+  }, [tree, folders])
+
+  const activeHost = hosts.find((h) => h.id === activeHostId)
+  const activePath = useMemo(() => new Set(pathTo(tree.byId, activeHost?.folderId).map((f) => f.id)), [tree, activeHost])
+
+  // Open the folders leading to the host you're working in.
+  useEffect(() => {
+    if (activePath.size) setOpen((o) => (([...activePath].every((id) => o.has(id))) ? o : new Set([...o, ...activePath])))
+  }, [activePath, setOpen])
+
+  // Breadcrumb clicks: expand to the item, scroll it into view and flash it.
+  useEffect(() => {
+    if (!p.reveal) return
+    const { id } = p.reveal
+    const host = hosts.find((h) => h.id === id)
+    const chain = pathTo(tree.byId, host ? host.folderId : id).map((f) => f.id)
+    setQ('')
+    setOpen((o) => new Set([...o, ...chain]))
+    setFlash(id)
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => scroller.current?.querySelector(`[data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }))
+    )
+    const t = setTimeout(() => setFlash(undefined), 1600)
+    return () => clearTimeout(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [p.reveal?.n])
+
+  // Filtering: which hosts match, and which folders must be shown (and opened) to reach them.
+  const filter = useMemo(() => {
+    const needle = q.trim().toLowerCase()
+    if (!needle) return undefined
+    const hostIds = new Set<string>()
+    const folderIds = new Set<string>()
+    const matchedFolders = folders.filter((f) => f.name.toLowerCase().includes(needle))
+    // A matching folder shows everything inside it.
+    const inMatched = new Set<string>()
+    const addTree = (id: string) => {
+      inMatched.add(id)
+      for (const c of tree.folders.get(id) ?? []) addTree(c.id)
+    }
+    matchedFolders.forEach((f) => addTree(f.id))
+    for (const h of hosts) {
+      const hit =
+        (h.folderId && inMatched.has(h.folderId)) ||
+        [h.name, h.host, h.username, ...(h.tags ?? [])].some((v) => v?.toLowerCase().includes(needle))
+      if (!hit) continue
+      hostIds.add(h.id)
+      pathTo(tree.byId, h.folderId).forEach((f) => folderIds.add(f.id))
+    }
+    for (const id of inMatched) pathTo(tree.byId, id).forEach((f) => folderIds.add(f.id))
+    return { hostIds, folderIds }
+  }, [q, hosts, folders, tree])
+
+  const isOpen = (id: string) => (filter ? filter.folderIds.has(id) : open.has(id))
+  const toggle = (id: string) =>
+    setOpen((o) => {
+      const n = new Set(o)
+      if (n.has(id)) n.delete(id)
+      else n.add(id)
+      return n
+    })
+
+  // Drag and drop
+  const onDragStart = (e: DragEvent, d: Drag) => {
+    e.dataTransfer.setData(DND, JSON.stringify(d))
+    e.dataTransfer.effectAllowed = 'move'
+  }
+  const readDrag = (e: DragEvent): Drag | undefined => {
+    try {
+      return JSON.parse(e.dataTransfer.getData(DND))
+    } catch {
+      return undefined
+    }
+  }
+  const dropProps = (key: string, onDrop: (d: Drag) => void) => ({
+    onDragOver: (e: DragEvent) => {
+      if (!e.dataTransfer.types.includes(DND)) return
+      e.preventDefault()
+      e.stopPropagation()
+      setDropTarget(key)
+    },
+    onDragLeave: () => setDropTarget((t) => (t === key ? undefined : t)),
+    onDrop: (e: DragEvent) => {
+      e.preventDefault()
+      e.stopPropagation()
+      setDropTarget(undefined)
+      const d = readDrag(e)
+      if (d) onDrop(d)
+    }
+  })
+  const dropInto = (folderId: string | undefined) => (d: Drag) => {
+    if (d.type === 'host') p.onMoveHost(d.id, folderId)
+    else if (d.id !== folderId) p.onMoveFolder(d.id, folderId)
+    if (folderId) setOpen((o) => new Set(o).add(folderId))
+  }
+
+  const folderMenu = (f: Folder): (MenuItem | null)[] => [
+    { label: 'New host here', icon: <Plus size={14} />, run: () => p.onEditHost(undefined, f.id) },
+    { label: 'New folder inside', icon: <FolderPlus size={14} />, run: () => p.onEditFolder(undefined, f.id) },
+    null,
+    { label: 'Rename, color and defaults…', icon: <Pencil size={14} />, run: () => p.onEditFolder(f) },
+    null,
+    { label: 'Delete folder…', icon: <Trash2 size={14} />, danger: true, run: () => p.onDeleteFolder(f) }
+  ]
+  const hostMenu = (h: Host): (MenuItem | null)[] => [
+    { label: 'Connect', icon: <Play size={14} />, run: () => p.onConnect(h) },
+    { label: 'Edit…', icon: <Pencil size={14} />, run: () => p.onEditHost(h) },
+    { label: 'Duplicate', icon: <Copy size={14} />, run: () => p.onDuplicateHost(h) },
+    { label: h.favorite ? 'Remove from favorites' : 'Add to favorites', icon: <Star size={14} />, run: () => p.onToggleFavorite(h) },
+    null,
+    { label: 'Delete…', icon: <Trash2 size={14} />, danger: true, run: () => p.onDeleteHost(h) }
+  ]
+
+  const compact = settings.density === 'compact'
+
+  const hostRow = (h: Host, key = h.id) => {
+    const c = hostColor(h)
+    const state = live[h.id]
+    const sub = h.protocol === 'local' ? h.shell : `${h.username ? h.username + '@' : ''}${h.host}${h.port && h.port !== 22 ? ':' + h.port : ''}`
+    return (
+      <div
+        key={key}
+        data-id={h.id}
+        className={
+          'card' +
+          (compact ? ' compact' : '') +
+          (state ? ' live' : '') +
+          (h.id === activeHostId ? ' current' : '') +
+          (flash === h.id ? ' flash' : '') +
+          (dropTarget === 'h:' + key ? ' drop-before' : '')
+        }
+        draggable
+        onDragStart={(e) => onDragStart(e, { type: 'host', id: h.id })}
+        {...dropProps('h:' + key, (d) => (d.type === 'host' ? p.onMoveHost(d.id, h.folderId, h.id) : p.onMoveFolder(d.id, h.folderId)))}
+        onDoubleClick={() => p.onConnect(h)}
+        onContextMenu={(e) => {
+          e.preventDefault()
+          setMenu({ x: e.clientX, y: e.clientY, items: hostMenu(h) })
+        }}
+        title={`${h.name}\n${sub}\nDouble-click to connect`}
+      >
+        {compact ? (
+          <span className="dot" style={{ background: c }} />
+        ) : (
+          <div className="avatar" style={{ color: c, background: `color-mix(in srgb, ${c} 18%, transparent)` }}>
+            {initials(h.name)}
+          </div>
+        )}
+        <div className="card-text">
+          <span className="row-name">
+            {h.name}
+            {h.favorite && <Star size={10} className="fav" />}
+          </span>
+          {!compact && <span className="row-sub">{sub}</span>}
+        </div>
+        <span className="card-state">
+          {state ? (
+            <>
+              <i className={'pulse ' + state} />
+              {state === 'connected' ? 'live' : '…'}
+            </>
+          ) : (
+            !compact && <span className="proto">{h.protocol.toUpperCase()}</span>
+          )}
+        </span>
+        <span className="row-actions">
+          <button title="Edit" onClick={() => p.onEditHost(h)}>
+            <Pencil size={13} />
+          </button>
+          <button title="Delete" onClick={() => p.onDeleteHost(h)}>
+            <Trash2 size={13} />
+          </button>
+        </span>
+      </div>
+    )
+  }
+
+  const renderFolder = (f: Folder): ReactNode => {
+    const childFolders = (tree.folders.get(f.id) ?? []).filter((c) => !filter || filter.folderIds.has(c.id))
+    const childHosts = (tree.hosts.get(f.id) ?? []).filter((h) => !filter || filter.hostIds.has(h.id))
+    const opened = isOpen(f.id)
+    const onPath = activePath.has(f.id)
+    return (
+      <div key={f.id} className="tree-node">
+        <div
+          data-id={f.id}
+          className={
+            'folder-row' + (onPath ? ' on-path' : '') + (flash === f.id ? ' flash' : '') + (dropTarget === 'f:' + f.id ? ' drop-into' : '')
+          }
+          draggable
+          onDragStart={(e) => onDragStart(e, { type: 'folder', id: f.id })}
+          {...dropProps('f:' + f.id, dropInto(f.id))}
+          onClick={() => toggle(f.id)}
+          onContextMenu={(e) => {
+            e.preventDefault()
+            setMenu({ x: e.clientX, y: e.clientY, items: folderMenu(f) })
+          }}
+          title={pathTo(tree.byId, f.id)
+            .map((x) => x.name)
+            .join(' › ')}
+        >
+          <span className="chev">{opened ? <ChevronDown size={12} /> : <ChevronRight size={12} />}</span>
+          {opened ? (
+            <FolderOpen size={14} className="folder-icon" style={f.color ? { color: f.color } : undefined} />
+          ) : (
+            <FolderIcon size={14} className="folder-icon" style={f.color ? { color: f.color } : undefined} />
+          )}
+          <span className="folder-name">{f.name}</span>
+          <span className="count">{counts.get(f.id) ?? 0}</span>
+          <span className="folder-actions">
+            <button title="New host here" onClick={(e) => (e.stopPropagation(), p.onEditHost(undefined, f.id))}>
+              <Plus size={13} />
+            </button>
+            <button title="Delete folder" onClick={(e) => (e.stopPropagation(), p.onDeleteFolder(f))}>
+              <Trash2 size={13} />
+            </button>
+          </span>
+        </div>
+        {opened && (childFolders.length > 0 || childHosts.length > 0) && (
+          <div className={'tree-children' + (onPath ? ' on-path' : '')}>
+            {childFolders.map(renderFolder)}
+            {childHosts.map((h) => hostRow(h))}
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  const topFolders = (tree.folders.get(ROOT) ?? []).filter((f) => !filter || filter.folderIds.has(f.id))
+  const topHosts = (tree.hosts.get(ROOT) ?? []).filter((h) => !filter || filter.hostIds.has(h.id))
+  const favorites = hosts.filter((h) => h.favorite)
+  const recent = [...hosts]
+    .filter((h) => h.lastUsed)
+    .sort((a, b) => (b.lastUsed ?? 0) - (a.lastUsed ?? 0))
+    .slice(0, 5)
+
+  const section = (key: string, title: ReactNode, body: ReactNode, extra?: ReactNode) => (
+    <div>
+      <div className="section-title clickable" onClick={() => setClosedSections((s) => { const n = new Set(s); if (n.has(key)) n.delete(key); else n.add(key); return n })}>
+        {closedSections.has(key) ? <ChevronRight size={12} /> : <ChevronDown size={12} />} {title}
+        {extra}
+      </div>
+      {!closedSections.has(key) && body}
+    </div>
+  )
 
   return (
     <aside className="sidebar">
       <div className="search">
         <Search size={14} />
-        <input placeholder="Filter hosts" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input placeholder="Filter hosts and folders" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && setQ('')} />
       </div>
 
-      <div className="sidebar-scroll">
-        <div className="section-title">Local</div>
-        <div className="shell-chips">
-          {shells.map((s) => (
-            <button key={s.id} className="chip" onClick={() => onOpenShell(s)} title={`Open ${s.name}`}>
-              <Monitor size={13} /> {s.name}
+      <div className="sidebar-scroll" ref={scroller}>
+        {!filter && (
+          <>
+            {section(
+              'local',
+              'Local',
+              <div className="shell-chips">
+                {p.shells.map((s) => (
+                  <button key={s.id} className="chip" onClick={() => p.onOpenShell(s)} title={`Open ${s.name}`}>
+                    <Monitor size={13} /> {s.name}
+                  </button>
+                ))}
+              </div>
+            )}
+            {favorites.length > 0 &&
+              section(
+                'fav',
+                <>
+                  <Star size={11} /> Favorites
+                </>,
+                favorites.map((h) => hostRow(h, 'fav-' + h.id))
+              )}
+            {recent.length > 0 &&
+              section(
+                'recent',
+                <>
+                  <History size={11} /> Recent
+                </>,
+                recent.map((h) => hostRow(h, 'recent-' + h.id))
+              )}
+          </>
+        )}
+
+        <div
+          className={'section-title hosts-title' + (dropTarget === 'root' ? ' drop-into' : '')}
+          {...dropProps('root', dropInto(undefined))}
+          title="Drop here to move to the top level"
+        >
+          Hosts
+          <span className="count">{filter ? filter.hostIds.size : hosts.length}</span>
+          <span className="title-actions">
+            <button title="New folder" onClick={() => p.onEditFolder(undefined, undefined)}>
+              <FolderPlus size={13} />
             </button>
-          ))}
+            <button title="Collapse all folders" onClick={() => setOpen(new Set(activePath))}>
+              <ChevronsDownUp size={13} />
+            </button>
+          </span>
+        </div>
+        <div className="tree">
+          {topFolders.map(renderFolder)}
+          {topHosts.map((h) => hostRow(h))}
         </div>
 
-        {groups.map(([group, list]) => (
-          <div key={group}>
-            <button className="section-title clickable" onClick={() => setCollapsed((c) => ({ ...c, [group]: !c[group] }))}>
-              {collapsed[group] ? <ChevronRight size={12} /> : <ChevronDown size={12} />} {group}
-              <span className="count">{list.length}</span>
-            </button>
-            {!collapsed[group] &&
-              list.map((h) => {
-                const c = hostColor(h)
-                const state = live[h.id]
-                return (
-                  <div key={h.id} className={'card' + (state ? ' live' : '')} onDoubleClick={() => onConnect(h)} title="Double-click to connect">
-                    <div className="avatar" style={{ color: c, background: `color-mix(in srgb, ${c} 18%, transparent)` }}>
-                      {initials(h.name)}
-                    </div>
-                    <div className="card-text">
-                      <span className="row-name">{h.name}</span>
-                      <span className="row-sub">
-                        {h.protocol === 'local' ? h.shell : `${h.username ? h.username + '@' : ''}${h.host}${h.port && h.port !== 22 ? ':' + h.port : ''}`}
-                      </span>
-                    </div>
-                    <span className="card-state">
-                      {state ? (
-                        <>
-                          <i className={'pulse ' + state} />
-                          {state === 'connected' ? 'live' : '…'}
-                        </>
-                      ) : (
-                        <span className="proto">{h.protocol.toUpperCase()}</span>
-                      )}
-                    </span>
-                    <span className="row-actions">
-                      <button title="Edit" onClick={() => onEdit(h)}>
-                        <Pencil size={13} />
-                      </button>
-                      <button title="Delete" onClick={() => onDelete(h)}>
-                        <Trash2 size={13} />
-                      </button>
-                    </span>
-                  </div>
-                )
-              })}
-          </div>
-        ))}
-
-        {hosts.length === 0 && (
+        {filter && filter.hostIds.size === 0 && <div className="empty">Nothing matches "{q}".</div>}
+        {hosts.length === 0 && folders.length === 0 && (
           <div className="empty">
             <p>No saved hosts yet.</p>
-            <button className="btn primary" onClick={onImport}>
+            <button className="btn primary" onClick={p.onImport}>
               Import from another app
             </button>
           </div>
@@ -117,13 +408,14 @@ export function Sidebar({ hosts, shells, live, onConnect, onOpenShell, onEdit, o
       </div>
 
       <div className="sidebar-footer">
-        <button className="btn ghost" onClick={() => onEdit()}>
+        <button className="btn ghost" onClick={() => p.onEditHost()}>
           <Plus size={14} /> New host
         </button>
-        <button className="btn ghost" onClick={onImport}>
+        <button className="btn ghost" onClick={p.onImport}>
           <Download size={14} /> Import
         </button>
       </div>
+      {menu && <ContextMenu {...menu} onClose={() => setMenu(undefined)} />}
     </aside>
   )
 }

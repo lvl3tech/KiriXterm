@@ -1,7 +1,7 @@
 import type { Terminal } from '@xterm/xterm'
 
 /** Live xterm instances by tab id, so the AI panel can read output and insert commands. */
-export const terminals = new Map<string, { term: Terminal; sessionId?: string }>()
+export const terminals = new Map<string, { term: Terminal; sessionId?: string; paste?: (text: string) => void }>()
 
 export function readContext(tabId: string | undefined, lines = 60): string {
   const t = tabId ? terminals.get(tabId) : undefined

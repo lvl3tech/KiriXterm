@@ -1,15 +1,24 @@
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } from 'electron'
 import { join } from 'node:path'
-import { CLI_AGENTS, type AiProvider, type ChatMessage } from '@shared/ai'
-import type { Host, ImportSource, Settings } from '@shared/types'
+import { AI_PRESETS, CLI_AGENTS, type AiProvider, type ChatMessage } from '@shared/ai'
+import type { Credential, Folder, Host, ImportSource, SaveOffer, Settings } from '@shared/types'
 import { cancelChat, startChat } from './ai'
+import { detectLocal, envKeys, listModels } from './aiModels'
 import { detectSources, runImport } from './importers'
-import { openLocal, openSsh, sessionOps, sftpOps } from './sessions'
+import { openLocal, openSsh, sessionOps, sftpOps, type SshLogin } from './sessions'
 import { basename as baseName } from 'node:path'
 import { detectShells } from './shells'
 import { store } from './store'
 
 let win: BrowserWindow | undefined
+
+/** Passwords typed at login, held in memory only until the user answers "Save password?". */
+const pendingSaves = new Map<string, { password: string; saveTo: NonNullable<SshLogin['saveTo']>; timer: NodeJS.Timeout }>()
+function dropPending(sessionId: string) {
+  const p = pendingSaves.get(sessionId)
+  if (p) clearTimeout(p.timer)
+  pendingSaves.delete(sessionId)
+}
 
 const overlay = (dark: boolean) => ({
   color: '#00000000',
@@ -53,6 +62,22 @@ function registerIpc() {
   ipcMain.handle('hosts:list', () => store.listHosts())
   ipcMain.handle('hosts:save', (_e, h: Host, pw?: string) => store.saveHost(h, pw))
   ipcMain.handle('hosts:remove', (_e, id: string) => store.removeHost(id))
+  ipcMain.handle('hosts:move', (_e, id: string, folderId?: string, beforeId?: string) => store.moveHost(id, folderId, beforeId))
+
+  ipcMain.handle('folders:list', () => store.listFolders())
+  ipcMain.handle('folders:save', (_e, f: Folder) => store.saveFolder(f))
+  ipcMain.handle('folders:stats', (_e, id: string) => store.folderStats(id))
+  ipcMain.handle('folders:remove', (_e, id: string, mode: 'moveUp' | 'all') => store.removeFolder(id, mode === 'all' ? 'all' : 'moveUp'))
+  ipcMain.handle('folders:move', (_e, id: string, parentId?: string, beforeId?: string) => store.moveFolder(id, parentId, beforeId))
+
+  ipcMain.handle('credentials:list', () => store.listCredentials())
+  ipcMain.handle('credentials:save', (_e, c: Credential, secret?: string) => store.saveCredential(c, secret))
+  ipcMain.handle('credentials:usage', (_e, id: string) => store.credentialUsage(id))
+  ipcMain.handle('credentials:remove', (_e, id: string) => store.removeCredential(id))
+
+  ipcMain.handle('trash:list', () => store.listTrash())
+  ipcMain.handle('trash:restore', (_e, id: string) => store.restore(id))
+  ipcMain.handle('trash:purge', (_e, id?: string) => store.purge(id))
 
   ipcMain.handle('import:detect', () => detectSources())
   ipcMain.handle('import:run', (_e, src: ImportSource, file?: string) => runImport(src, file))
@@ -74,7 +99,53 @@ function registerIpc() {
     if (host.protocol === 'local')
       return openLocal(e.sender, { id: host.id, name: host.name, command: host.shell!, args: host.shellArgs ?? [] }, cols, rows)
     if (host.protocol !== 'ssh') throw new Error(`${host.protocol} connections are not supported yet`)
-    return openSsh(e.sender, host, store.getPassword(host.id), cols, rows)
+    const settings = store.getSettings()
+    const login = store.resolveLogin(host)
+    const saveTo: SshLogin['saveTo'] = login.credential
+      ? { kind: 'credential', id: login.credential.id, name: login.credential.name }
+      : { kind: 'host', id: host.id, name: host.name }
+    store.touchHost(host.id)
+    const wc = e.sender
+    return openSsh(
+      wc,
+      host,
+      { username: login.username || settings.defaultUsername || undefined, password: login.password, keyPath: login.keyPath, saveTo },
+      {
+        keepaliveSec: settings.keepaliveSec,
+        timeoutSec: settings.connectTimeoutSec,
+        onTypedPassword: (sid, password, replaced) => {
+          // A saved password that stopped working is always worth offering to update.
+          if (!replaced && (!settings.offerSavePassword || host.neverSavePassword)) return
+          dropPending(sid)
+          pendingSaves.set(sid, { password, saveTo, timer: setTimeout(() => pendingSaves.delete(sid), 10 * 60 * 1000) })
+          const offer: SaveOffer = { kind: saveTo.kind, name: saveTo.name, replaced }
+          if (!wc.isDestroyed()) wc.send('session:offerSave', sid, offer)
+        }
+      },
+      cols,
+      rows
+    )
+  })
+  ipcMain.handle('session:answerSave', (_e, sid: string, choice: 'save' | 'later' | 'never'): string | undefined => {
+    const p = pendingSaves.get(sid)
+    dropPending(sid)
+    if (!p) return
+    try {
+      if (choice === 'save') {
+        if (p.saveTo.kind === 'host') {
+          const h = store.getHost(p.saveTo.id)
+          if (h) store.saveHost({ ...h, neverSavePassword: false }, p.password)
+        } else {
+          const c = store.listCredentials().find((x) => x.id === p.saveTo.id)
+          if (c) store.saveCredential(c, p.password)
+        }
+      } else if (choice === 'never' && p.saveTo.kind === 'host') {
+        const h = store.getHost(p.saveTo.id)
+        if (h) store.saveHost({ ...h, neverSavePassword: true })
+      }
+    } catch (e) {
+      return (e as Error).message
+    }
   })
   ipcMain.handle('session:openLocal', (e, profileId: string, cols: number, rows: number) => {
     const p = detectShells().find((s) => s.id === profileId) ?? detectShells()[0]
@@ -82,7 +153,10 @@ function registerIpc() {
   })
   ipcMain.on('session:write', (_e, id: string, d: string) => sessionOps.write(id, d))
   ipcMain.on('session:resize', (_e, id: string, c: number, r: number) => sessionOps.resize(id, c, r))
-  ipcMain.on('session:close', (_e, id: string) => sessionOps.close(id))
+  ipcMain.on('session:close', (_e, id: string) => {
+    dropPending(id)
+    sessionOps.close(id)
+  })
   ipcMain.on('session:answer', (_e, id: string, t: string) => sessionOps.answer(id, t))
 
   ipcMain.handle('sftp:list', (_e, id: string, dir: string) => sftpOps.list(id, dir))
@@ -111,6 +185,22 @@ function registerIpc() {
   ipcMain.handle('ai:providers', () => store.listAiProviders())
   ipcMain.handle('ai:saveProvider', (_e, p: AiProvider, key?: string) => store.saveAiProvider(p, key))
   ipcMain.handle('ai:removeProvider', (_e, id: string) => store.removeAiProvider(id))
+  ipcMain.handle('ai:models', (_e, p: AiProvider, key?: string) =>
+    listModels(p, key || (p.id ? store.getAiKey(p.id) : undefined))
+  )
+  ipcMain.handle('ai:detectLocal', () => detectLocal())
+  ipcMain.handle('ai:envKeys', () => envKeys())
+  ipcMain.handle('ai:importEnvKey', async (_e, env: string) => {
+    const preset = AI_PRESETS.find((p) => p.envVar === env)
+    const key = preset?.envVar && process.env[preset.envVar]?.trim()
+    if (!preset || !key) return undefined
+    const { keyUrl: _k, envVar: _v, local: _l, blurb: _b, ...base } = preset
+    return store.saveAiProvider({ ...base, id: '' }, key)
+  })
+  ipcMain.on('app:openExternal', (_e, url: string) => {
+    if (/^https:\/\//.test(url)) shell.openExternal(url)
+  })
+  ipcMain.handle('app:version', () => app.getVersion())
   ipcMain.handle('ai:chat', (e, providerId: string, messages: ChatMessage[]) => {
     const p = store.listAiProviders().find((x) => x.id === providerId)
     if (!p) throw new Error('Pick an AI provider first.')

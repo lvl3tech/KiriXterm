@@ -1,15 +1,19 @@
-import { Bot, Columns2, FolderTree, PanelLeft, Plus, Search, X } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { DEFAULT_SETTINGS, type Host, type SessionStatus, type Settings, type ShellProfile } from '@shared/types'
+import { Bot, ChevronDown, ChevronRight, Columns2, FolderTree, Moon, PanelLeft, Plus, Search, Settings as SettingsIcon, Sun, X } from 'lucide-react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { AiProvider } from '@shared/ai'
+import { DEFAULT_SETTINGS, type Credential, type Folder, type Host, type SessionStatus, type Settings, type ShellProfile, type TrashEntry } from '@shared/types'
 import { AiPanel } from './components/AiPanel'
 import { CommandPalette } from './components/CommandPalette'
-import { HostEditor } from './components/HostEditor'
+import { FolderEditor, HostEditor } from './components/HostEditor'
 import { ImportDialog } from './components/ImportDialog'
 import { Logo } from './components/Logo'
+import { SettingsPage, type SettingsSection } from './components/SettingsPage'
 import { SftpPanel } from './components/SftpPanel'
 import { Sidebar } from './components/Sidebar'
 import { TerminalView, type TabSpec } from './components/TerminalView'
+import { ConfirmDialog, ContextMenu, errText, type ConfirmOptions, type ConfirmResult, type MenuItem } from './components/ui'
 import { terminals } from './terminals'
+import { pathTo } from './tree'
 
 const k = window.kiri
 let tabSeq = 0
@@ -25,39 +29,92 @@ function useDark(theme: Settings['theme']) {
   return theme === 'system' ? sys : theme === 'dark'
 }
 
+const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`
+
 export function App() {
   const [hosts, setHosts] = useState<Host[]>([])
+  const [folders, setFolders] = useState<Folder[]>([])
+  const [credentials, setCredentials] = useState<Credential[]>([])
+  const [providers, setProviders] = useState<AiProvider[]>([])
   const [shells, setShells] = useState<ShellProfile[]>([])
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS)
+  const [loaded, setLoaded] = useState(false)
   const [tabs, setTabs] = useState<TabSpec[]>([])
   const [active, setActive] = useState<string>()
   const [split, setSplit] = useState<string>()
   const [focused, setFocused] = useState<string>()
   const [status, setStatus] = useState<Record<string, SessionStatus>>({})
   const [sizes, setSizes] = useState<Record<string, string>>({})
-  const [editing, setEditing] = useState<Host | null>()
+  const [editing, setEditing] = useState<{ host?: Host; folderId?: string }>()
+  const [editingFolder, setEditingFolder] = useState<{ folder?: Folder; parentId?: string }>()
   const [importing, setImporting] = useState(false)
   const [palette, setPalette] = useState(false)
   const [sidebar, setSidebar] = useState(true)
   const [ai, setAi] = useState(() => localStorage.getItem('ai.open') === '1')
   const [sftp, setSftp] = useState(false)
-  const [toast, setToast] = useState<string>()
+  const [settingsOpen, setSettingsOpen] = useState<SettingsSection>()
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>('appearance')
+  const [trashVersion, setTrashVersion] = useState(0)
+  const [toast, setToast] = useState<{ msg: string; undo?: string; n: number }>()
+  const [confirmState, setConfirmState] = useState<{ opts: ConfirmOptions; resolve: (r: ConfirmResult) => void }>()
+  const [tabMenu, setTabMenu] = useState<{ x: number; y: number; items: (MenuItem | null)[] }>()
+  const [reveal, setReveal] = useState<{ id: string; n: number }>()
+  const tabstrip = useRef<HTMLDivElement>(null)
   const dark = useDark(settings.theme)
 
-  const reload = () => k.hosts.list().then(setHosts)
-  useEffect(() => {
-    reload()
-    k.shells.list().then(setShells)
-    k.settings.get().then(setSettings)
+  const byId = useMemo(() => new Map(folders.map((f) => [f.id, f])), [folders])
+
+  const reloadLibrary = useCallback(async () => {
+    const [h, f] = await Promise.all([k.hosts.list(), k.folders.list()])
+    setHosts(h)
+    setFolders(f)
   }, [])
+  const reloadCredentials = useCallback(() => k.credentials.list().then(setCredentials), [])
+  const reloadProviders = useCallback(() => k.ai.providers().then(setProviders), [])
+  const reloadAll = useCallback(() => {
+    reloadLibrary()
+    reloadCredentials()
+    reloadProviders()
+    setTrashVersion((v) => v + 1)
+  }, [reloadLibrary, reloadCredentials, reloadProviders])
+
+  useEffect(() => {
+    reloadAll()
+    k.shells.list().then(setShells)
+    k.settings.get().then((s) => {
+      setSettings(s)
+      setLoaded(true)
+    })
+  }, [reloadAll])
   useEffect(() => localStorage.setItem('ai.open', ai ? '1' : '0'), [ai])
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light'
     k.window.setTheme(dark)
   }, [dark])
+  useEffect(() => {
+    const st = document.documentElement.style
+    st.setProperty('--accent', settings.accent)
+    st.setProperty('--sidebar-w', `${settings.sidebarWidth}px`)
+    st.setProperty('--ui-size', `${settings.uiFontSize}px`)
+  }, [settings.accent, settings.sidebarWidth, settings.uiFontSize])
+
+  const updateSettings = useCallback((patch: Partial<Settings>) => {
+    setSettings((s) => ({ ...s, ...patch }))
+    k.settings.set(patch)
+  }, [])
+
+  const ask = (opts: ConfirmOptions) => new Promise<ConfirmResult>((resolve) => setConfirmState({ opts, resolve }))
+  const flash = (msg: string, undo?: string) => setToast({ msg, undo, n: Date.now() })
+  useEffect(() => {
+    if (!toast) return
+    const t = setTimeout(() => setToast(undefined), toast.undo ? 10000 : 3000)
+    return () => clearTimeout(t)
+  }, [toast])
 
   const focusedTab = tabs.find((t) => t.id === (focused ?? active)) ?? tabs.find((t) => t.id === active)
   const focusedHost = focusedTab?.kind === 'host' ? hosts.find((h) => h.id === focusedTab.target) : undefined
+
+  const defaultShell = shells.find((s) => s.id === settings.defaultShell) ?? shells[0]
 
   const openTab = useCallback((t: Omit<TabSpec, 'id'>) => {
     const id = `tab-${++tabSeq}`
@@ -66,8 +123,35 @@ export function App() {
     setFocused(id)
     return id
   }, [])
-  const connect = useCallback((host: Host) => openTab({ title: host.name, kind: 'host', target: host.id }), [openTab])
+  const connect = useCallback(
+    (host: Host) => {
+      openTab({ title: host.name, kind: 'host', target: host.id })
+      // lastUsed is set by the main process; refresh so Recent updates.
+      setTimeout(reloadLibrary, 500)
+    },
+    [openTab, reloadLibrary]
+  )
   const openShell = useCallback((s: ShellProfile) => openTab({ title: s.name, kind: 'local', target: s.id }), [openTab])
+
+  // Reopen last session's tabs (hosts and local shells) if the user asked for it.
+  const restored = useRef(false)
+  useEffect(() => {
+    if (!loaded || restored.current || !hosts.length && !shells.length) return
+    restored.current = true
+    if (!settings.restoreTabs) return
+    try {
+      const saved = JSON.parse(localStorage.getItem('tabs.last') ?? '[]') as Omit<TabSpec, 'id'>[]
+      for (const t of saved) {
+        if (t.kind === 'host' && hosts.some((h) => h.id === t.target)) openTab(t)
+        else if (t.kind === 'local' && shells.some((s) => s.id === t.target)) openTab(t)
+      }
+    } catch {
+      /* ignore a damaged list */
+    }
+  }, [loaded, hosts, shells, settings.restoreTabs, openTab])
+  useEffect(() => {
+    if (restored.current) localStorage.setItem('tabs.last', JSON.stringify(tabs.filter((t) => t.kind !== 'agent').map(({ id: _id, ...t }) => t)))
+  }, [tabs])
 
   const selectTab = (id: string) => {
     if (id === split) {
@@ -76,9 +160,10 @@ export function App() {
     }
     setActive(id)
     setFocused(id)
+    requestAnimationFrame(() => tabstrip.current?.querySelector(`[data-tab="${id}"]`)?.scrollIntoView({ inline: 'nearest', block: 'nearest' }))
   }
 
-  const closeTab = (id: string) => {
+  const removeTab = (id: string) => {
     setTabs((ts) => {
       const i = ts.findIndex((t) => t.id === id)
       const next = ts.filter((t) => t.id !== id)
@@ -93,6 +178,14 @@ export function App() {
       }
       return next
     })
+  }
+  const closeTab = async (id: string) => {
+    const t = tabs.find((x) => x.id === id)
+    if (settings.confirmCloseConnected && t?.kind === 'host' && status[id] === 'connected') {
+      const r = await ask({ title: `Disconnect from ${t.title}?`, body: 'The SSH session in this tab will be closed.', confirmLabel: 'Disconnect' })
+      if (!r.ok) return
+    }
+    removeTab(id)
   }
 
   /** Opens a second pane: a fresh connection to the same host, or the same kind of shell. */
@@ -110,15 +203,87 @@ export function App() {
     setFocused(id)
   }
 
+  // Deleting, always with a confirmation, an Undo toast and a 30-day Recently deleted bin.
+  const afterDelete = (entry: TrashEntry | undefined, what: string) => {
+    reloadAll()
+    if (entry) flash(`Deleted ${what}`, entry.id)
+  }
+  const deleteHost = async (h: Host) => {
+    const open = tabs.filter((t) => t.kind === 'host' && t.target === h.id).length
+    const r = await ask({
+      title: `Delete “${h.name}”?`,
+      body: (
+        <>
+          {h.host && (
+            <p>
+              {h.username ? h.username + '@' : ''}
+              {h.host}
+              {pathTo(byId, h.folderId).length ? ` in ${pathTo(byId, h.folderId).map((f) => f.name).join(' › ')}` : ''}
+            </p>
+          )}
+          {open > 0 && <p>Its open {open === 1 ? 'tab stays' : 'tabs stay'} connected until you close {open === 1 ? 'it' : 'them'}.</p>}
+          <p className="hint">You can undo this, or restore it from Settings › Recently deleted for 30 days.</p>
+        </>
+      ),
+      confirmLabel: 'Delete host',
+      danger: true
+    })
+    if (r.ok) afterDelete(await k.hosts.remove(h.id), `“${h.name}”`)
+  }
+  const deleteFolder = async (f: Folder) => {
+    const stats = await k.folders.stats(f.id)
+    const empty = stats.hosts === 0 && stats.folders === 0
+    const parent = f.parentId ? byId.get(f.parentId)?.name : undefined
+    const inside = [stats.hosts && plural(stats.hosts, 'host'), stats.folders && plural(stats.folders, 'folder')].filter(Boolean).join(' and ')
+    const r = await ask({
+      title: `Delete folder “${f.name}”?`,
+      body: empty ? <p>The folder is empty.</p> : <p>It contains {inside}.</p>,
+      choices: empty
+        ? undefined
+        : [
+            { value: 'moveUp', label: `Keep what's inside and move it to ${parent ? `“${parent}”` : 'the top level'}`, hint: 'Only the folder itself is deleted.' },
+            { value: 'all', label: `Delete the folder and all ${inside}`, hint: 'Saved passwords for these hosts are deleted too.', danger: true }
+          ],
+      confirmLabel: 'Delete folder',
+      danger: empty
+    })
+    if (!r.ok) return
+    const entry = await k.folders.remove(f.id, (r.choice as 'moveUp' | 'all') ?? 'moveUp')
+    afterDelete(entry, r.choice === 'all' ? `“${f.name}” and ${inside}` : `folder “${f.name}”`)
+  }
+  const deleteCredential = async (c: Credential) => {
+    const n = await k.credentials.usage(c.id)
+    const r = await ask({
+      title: `Delete credential “${c.name}”?`,
+      body: n ? <p>{plural(n, 'host or folder')} {n === 1 ? 'uses' : 'use'} it. They will ask for a password when connecting until you pick another login.</p> : <p>No hosts use it.</p>,
+      confirmLabel: 'Delete credential',
+      danger: true
+    })
+    if (r.ok) afterDelete(await k.credentials.remove(c.id), `credential “${c.name}”`)
+  }
+  const removeProvider = async (p: AiProvider) => {
+    const r = await ask({ title: `Remove ${p.name}?`, body: <p>Its saved API key is removed too. You can restore it from Recently deleted for 30 days.</p>, confirmLabel: 'Remove', danger: true })
+    if (r.ok) afterDelete(await k.ai.removeProvider(p.id), p.name)
+  }
+  const undo = async (trashId: string) => {
+    setToast(undefined)
+    await k.trash.restore(trashId)
+    reloadAll()
+  }
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const key = e.key.toLowerCase()
+      if (confirmState) return
       if (e.ctrlKey && !e.shiftKey && key === 'k') {
         e.preventDefault()
         setPalette(true)
+      } else if (e.ctrlKey && !e.shiftKey && e.key === ',') {
+        e.preventDefault()
+        setSettingsOpen((v) => (v ? undefined : settingsSection))
       } else if (e.ctrlKey && e.shiftKey && key === 't') {
         e.preventDefault()
-        if (shells[0]) openShell(shells[0])
+        if (defaultShell) openShell(defaultShell)
       } else if (e.ctrlKey && e.shiftKey && key === 'w') {
         e.preventDefault()
         const id = focused ?? active
@@ -132,6 +297,12 @@ export function App() {
       } else if (e.ctrlKey && e.shiftKey && key === 'f') {
         e.preventDefault()
         setSftp((v) => !v)
+      } else if (e.ctrlKey && !e.shiftKey && !e.altKey && /^[1-9]$/.test(e.key) && tabs.length) {
+        // Ctrl+1..8 go to that tab, Ctrl+9 to the last one.
+        e.preventDefault()
+        const n = Number(e.key)
+        const t = n === 9 ? tabs[tabs.length - 1] : tabs[n - 1]
+        if (t) selectTab(t.id)
       } else if (e.ctrlKey && e.key === 'Tab' && tabs.length) {
         e.preventDefault()
         const i = tabs.findIndex((t) => t.id === (focused ?? active))
@@ -141,12 +312,7 @@ export function App() {
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tabs, active, split, focused, shells])
-
-  const flash = (msg: string) => {
-    setToast(msg)
-    setTimeout(() => setToast(undefined), 3000)
-  }
+  }, [tabs, active, split, focused, shells, defaultShell, confirmState, settingsSection, status, settings.confirmCloseConnected])
 
   // Which hosts have a live tab, for the sidebar status pills.
   const live = useMemo(() => {
@@ -162,9 +328,26 @@ export function App() {
   const connectedCount = Object.values(status).filter((s) => s === 'connected').length
   const panes = [active, split].filter(Boolean) as string[]
   const sftpSession = focusedTab?.kind === 'host' ? terminals.get(focusedTab.id)?.sessionId : undefined
+  const crumbs = focusedHost ? pathTo(byId, focusedHost.folderId) : []
+
+  const tabTooltip = (t: TabSpec) => {
+    if (t.kind !== 'host') return t.title
+    const h = hosts.find((x) => x.id === t.target)
+    if (!h) return t.title
+    const path = pathTo(byId, h.folderId).map((f) => f.name)
+    return [[...path, h.name].join(' › '), `${h.username ? h.username + '@' : ''}${h.host}:${h.port ?? 22}`].join('\n')
+  }
+
+  const openSettings = (section: SettingsSection) => {
+    setSettingsSection(section)
+    setSettingsOpen(section)
+  }
 
   return (
-    <div className={'app' + (sidebar ? '' : ' no-sidebar') + (ai ? ' with-ai' : '')}>
+    <div
+      className={'app' + (sidebar ? '' : ' no-sidebar') + (ai ? ' with-ai' : '') + (settings.showStatusBar ? '' : ' no-statusbar')}
+      style={{ fontSize: settings.uiFontSize }}
+    >
       <header className="titlebar">
         <div className="brand">
           <Logo />
@@ -180,8 +363,18 @@ export function App() {
           <kbd>Ctrl K</kbd>
         </button>
         <span className="drag-fill" />
+        <button
+          className="icon-btn nodrag"
+          title={`Switch to ${dark ? 'light' : 'dark'} mode (more options in Settings › Appearance)`}
+          onClick={() => updateSettings({ theme: dark ? 'light' : 'dark' })}
+        >
+          {dark ? <Sun size={15} /> : <Moon size={15} />}
+        </button>
         <button className={'icon-btn nodrag' + (ai ? ' on' : '')} title="AI assistant (Ctrl+Shift+A)" onClick={() => setAi((v) => !v)}>
           <Bot size={16} />
+        </button>
+        <button className={'icon-btn nodrag' + (settingsOpen ? ' on' : '')} title="Settings (Ctrl+,)" onClick={() => (settingsOpen ? setSettingsOpen(undefined) : openSettings(settingsSection))}>
+          <SettingsIcon size={15} />
         </button>
         <span className="caption-space" />
       </header>
@@ -189,44 +382,93 @@ export function App() {
       {sidebar && (
         <Sidebar
           hosts={hosts}
+          folders={folders}
           shells={shells}
+          settings={settings}
           live={live}
+          activeHostId={focusedHost?.id}
+          reveal={reveal}
           onConnect={connect}
           onOpenShell={openShell}
-          onEdit={(x) => setEditing(x ?? null)}
-          onDelete={async (x) => {
-            if (confirm(`Delete "${x.name}"?`)) {
-              await k.hosts.remove(x.id)
-              reload()
-            }
+          onEditHost={(host, folderId) => setEditing({ host, folderId })}
+          onDuplicateHost={async (h) => {
+            const { id: _id, hasSavedPassword: _p, lastUsed: _l, ...rest } = h
+            await k.hosts.save({ ...rest, id: '', name: h.name + ' copy' })
+            reloadLibrary()
+          }}
+          onDeleteHost={deleteHost}
+          onToggleFavorite={async (h) => {
+            await k.hosts.save({ ...h, favorite: !h.favorite })
+            reloadLibrary()
+          }}
+          onEditFolder={(folder, parentId) => setEditingFolder({ folder, parentId })}
+          onDeleteFolder={deleteFolder}
+          onMoveHost={async (id, folderId, beforeId) => {
+            await k.hosts.move(id, folderId, beforeId)
+            reloadLibrary()
+          }}
+          onMoveFolder={async (id, parentId, beforeId) => {
+            if (!(await k.folders.move(id, parentId, beforeId))) flash("A folder can't be moved inside itself.")
+            reloadLibrary()
           }}
           onImport={() => setImporting(true)}
         />
       )}
 
       <main className="content">
-        <div className="tabstrip">
-          {tabs.map((t) => (
-            <div
-              key={t.id}
-              className={'tab' + (panes.includes(t.id) ? ' visible' : '') + (t.id === focusedTab?.id ? ' active' : '')}
-              onMouseDown={() => selectTab(t.id)}
-            >
-              <span className={'status ' + (status[t.id] ?? 'connecting')} />
-              <span className="tab-title">{t.title}</span>
-              <button
-                className="tab-close"
-                onMouseDown={(e) => e.stopPropagation()}
-                onClick={() => closeTab(t.id)}
-                title="Close tab (Ctrl+Shift+W)"
+        <div className="tabbar">
+          <div
+            className="tabstrip"
+            ref={tabstrip}
+            onWheel={(e) => {
+              if (tabstrip.current && Math.abs(e.deltaY) > Math.abs(e.deltaX)) tabstrip.current.scrollLeft += e.deltaY
+            }}
+          >
+            {tabs.map((t) => (
+              <div
+                key={t.id}
+                data-tab={t.id}
+                className={'tab' + (panes.includes(t.id) ? ' visible' : '') + (t.id === focusedTab?.id ? ' active' : '')}
+                onMouseDown={(e) => {
+                  if (e.button === 1) {
+                    e.preventDefault()
+                    closeTab(t.id)
+                  } else selectTab(t.id)
+                }}
+                title={tabTooltip(t)}
               >
-                <X size={12} />
-              </button>
-            </div>
-          ))}
-          <button className="icon-btn" title="New local shell (Ctrl+Shift+T)" onClick={() => shells[0] && openShell(shells[0])}>
-            <Plus size={15} />
-          </button>
+                <span className={'status ' + (status[t.id] ?? 'connecting')} />
+                <span className="tab-title">{t.title}</span>
+                <button className="tab-close" onMouseDown={(e) => e.stopPropagation()} onClick={() => closeTab(t.id)} title="Close tab (Ctrl+Shift+W)">
+                  <X size={12} />
+                </button>
+              </div>
+            ))}
+            <button className="icon-btn" title={`New ${defaultShell?.name ?? 'local shell'} (Ctrl+Shift+T)`} onClick={() => defaultShell && openShell(defaultShell)}>
+              <Plus size={15} />
+            </button>
+          </div>
+          {tabs.length > 1 && (
+            <button
+              className="icon-btn tab-overflow"
+              title={`All tabs (${tabs.length})`}
+              onClick={(e) => {
+                const r = e.currentTarget.getBoundingClientRect()
+                setTabMenu({
+                  x: r.right - 280,
+                  y: r.bottom + 4,
+                  items: tabs.map((t, i) => ({
+                    label: `${i < 9 ? `${i + 1}  ` : ''}${t.title}${status[t.id] === 'connected' ? '' : status[t.id] ? ` (${status[t.id]})` : ''}`,
+                    icon: <span className={'status ' + (status[t.id] ?? 'connecting')} />,
+                    run: () => selectTab(t.id)
+                  }))
+                })
+              }}
+            >
+              <ChevronDown size={15} />
+              <span className="tab-count">{tabs.length}</span>
+            </button>
+          )}
         </div>
 
         <div className={'workspace' + (split ? ' split' : '')}>
@@ -238,10 +480,10 @@ export function App() {
                 Double-click a host to connect, or press <kbd>Ctrl</kbd> <kbd>K</kbd>.
               </p>
               <div className="welcome-actions">
-                <button className="btn primary" onClick={() => shells[0] && openShell(shells[0])}>
-                  Open {shells[0]?.name ?? 'terminal'}
+                <button className="btn primary" onClick={() => defaultShell && openShell(defaultShell)}>
+                  Open {defaultShell?.name ?? 'terminal'}
                 </button>
-                <button className="btn" onClick={() => setEditing(null)}>
+                <button className="btn" onClick={() => setEditing({})}>
                   New host
                 </button>
                 <button className="btn" onClick={() => setImporting(true)}>
@@ -282,44 +524,109 @@ export function App() {
 
         {sftp && <SftpPanel sessionId={sftpSession} title={focusedTab?.title ?? ''} onClose={() => setSftp(false)} />}
 
-        <footer className="statusbar">
-          <span>
-            <i className="pulse connected" /> {connectedCount} connected
-          </span>
-          {focusedTab && (
-            <>
-              <span>
-                {focusedHost
-                  ? `${focusedHost.protocol.toUpperCase()} · ${focusedHost.username ? focusedHost.username + '@' : ''}${focusedHost.host}:${focusedHost.port ?? 22}`
-                  : focusedTab.title}
+        {settings.showStatusBar && (
+          <footer className="statusbar">
+            <span>
+              <i className="pulse connected" /> {connectedCount} connected
+            </span>
+            {focusedHost ? (
+              <span className="crumbs" title="Where this host lives. Click a folder to show it in the sidebar.">
+                {crumbs.map((f) => (
+                  <Fragment key={f.id}>
+                    <button className="crumb" onClick={() => (setSidebar(true), setReveal({ id: f.id, n: Date.now() }))}>
+                      {f.name}
+                    </button>
+                    <ChevronRight size={11} className="crumb-sep" />
+                  </Fragment>
+                ))}
+                <button className="crumb current" onClick={() => (setSidebar(true), setReveal({ id: focusedHost.id, n: Date.now() }))}>
+                  {focusedHost.name}
+                </button>
               </span>
-              {sizes[focusedTab.id] && <span>{sizes[focusedTab.id]}</span>}
-              <span>UTF-8</span>
-            </>
-          )}
-          <span className="spacer" />
-          <button className={split ? 'on' : ''} disabled={!active} onClick={splitRight} title="Split right (Ctrl+Shift+D)">
-            <Columns2 size={13} /> Split
-          </button>
-          <button className={sftp ? 'on' : ''} onClick={() => setSftp((v) => !v)} title="File browser (Ctrl+Shift+F)">
-            <FolderTree size={13} /> SFTP
-          </button>
-          <button className={ai ? 'on' : ''} onClick={() => setAi((v) => !v)} title="AI assistant (Ctrl+Shift+A)">
-            <Bot size={13} /> AI
-          </button>
-        </footer>
+            ) : (
+              focusedTab && <span>{focusedTab.title}</span>
+            )}
+            {focusedHost && (
+              <span className="addr">
+                {focusedHost.protocol.toUpperCase()} · {focusedHost.username ? focusedHost.username + '@' : ''}
+                {focusedHost.host}:{focusedHost.port ?? 22}
+              </span>
+            )}
+            {focusedTab && sizes[focusedTab.id] && <span>{sizes[focusedTab.id]}</span>}
+            <span className="spacer" />
+            <button className={split ? 'on' : ''} disabled={!active} onClick={splitRight} title="Split right (Ctrl+Shift+D)">
+              <Columns2 size={13} /> Split
+            </button>
+            <button className={sftp ? 'on' : ''} onClick={() => setSftp((v) => !v)} title="File browser (Ctrl+Shift+F)">
+              <FolderTree size={13} /> SFTP
+            </button>
+            <button className={ai ? 'on' : ''} onClick={() => setAi((v) => !v)} title="AI assistant (Ctrl+Shift+A)">
+              <Bot size={13} /> AI
+            </button>
+          </footer>
+        )}
       </main>
 
-      {ai && <AiPanel activeTabId={focusedTab?.id} dark={dark} settings={settings} onClose={() => setAi(false)} />}
+      {ai && (
+        <AiPanel
+          activeTabId={focusedTab?.id}
+          dark={dark}
+          settings={settings}
+          providers={providers}
+          onOpenSettings={() => openSettings('ai')}
+          onClose={() => setAi(false)}
+        />
+      )}
 
-      {editing !== undefined && (
+      {settingsOpen && (
+        <SettingsPage
+          settings={settings}
+          shells={shells}
+          credentials={credentials}
+          providers={providers}
+          section={settingsSection}
+          onSection={setSettingsSection}
+          onChange={updateSettings}
+          onCredentialsChanged={reloadCredentials}
+          onProvidersChanged={reloadProviders}
+          onDeleteCredential={deleteCredential}
+          onRemoveProvider={removeProvider}
+          trashVersion={trashVersion}
+          onRestored={reloadAll}
+          onClose={() => setSettingsOpen(undefined)}
+        />
+      )}
+
+      {editing && (
         <HostEditor
-          host={editing ?? undefined}
+          host={editing.host}
+          folderId={editing.folderId}
+          folders={folders}
+          credentials={credentials}
           onClose={() => setEditing(undefined)}
           onSave={async (host, pw) => {
-            await k.hosts.save(host, pw)
-            setEditing(undefined)
-            reload()
+            try {
+              await k.hosts.save(host, pw)
+              setEditing(undefined)
+              reloadLibrary()
+            } catch (e) {
+              flash(errText(e))
+            }
+          }}
+        />
+      )}
+      {editingFolder && (
+        <FolderEditor
+          folder={editingFolder.folder}
+          parentId={editingFolder.parentId}
+          folders={folders}
+          credentials={credentials}
+          onClose={() => setEditingFolder(undefined)}
+          onSave={async (f) => {
+            const saved = await k.folders.save(f)
+            setEditingFolder(undefined)
+            await reloadLibrary()
+            setReveal({ id: saved.id, n: Date.now() })
           }}
         />
       )}
@@ -328,13 +635,37 @@ export function App() {
           onClose={() => setImporting(false)}
           onImported={(n) => {
             setImporting(false)
-            reload()
-            flash(`Imported ${n} host${n === 1 ? '' : 's'}`)
+            reloadLibrary()
+            flash(`Imported ${plural(n, 'host')}`)
           }}
         />
       )}
-      {palette && <CommandPalette hosts={hosts} shells={shells} onConnect={connect} onOpenShell={openShell} onClose={() => setPalette(false)} />}
-      {toast && <div className="toast">{toast}</div>}
+      {palette && <CommandPalette hosts={hosts} folders={folders} shells={shells} onConnect={connect} onOpenShell={openShell} onClose={() => setPalette(false)} />}
+      {confirmState && (
+        <ConfirmDialog
+          opts={confirmState.opts}
+          onDone={(r) => {
+            confirmState.resolve(r)
+            setConfirmState(undefined)
+          }}
+        />
+      )}
+      {tabMenu && <ContextMenu {...tabMenu} onClose={() => setTabMenu(undefined)} />}
+      {toast && (
+        <div className="toast" key={toast.n}>
+          <span>{toast.msg}</span>
+          {toast.undo && (
+            <>
+              <button className="btn small primary" onClick={() => undo(toast.undo!)}>
+                Undo
+              </button>
+              <button className="btn small ghost" onClick={() => openSettings('trash')}>
+                Recently deleted
+              </button>
+            </>
+          )}
+        </div>
+      )}
     </div>
   )
 }

@@ -9,24 +9,38 @@ Windows window buttons (with Snap Layouts). It also imports your saved sessions 
 - **Tabs and split panes** (`Ctrl+Shift+D` splits the current tab into a second connection side by side) for SSH and local shells (PowerShell 7, Windows PowerShell, CMD, WSL, Git Bash are detected).
 - **SSH** with password, private key, SSH agent (Windows OpenSSH agent) and keyboard-interactive / 2FA prompts.
   Host keys are checked trust-on-first-use, with a loud warning if a server's key changes.
-- **Saved hosts** with groups, colours and search. Passwords are encrypted with Windows DPAPI (`safeStorage`), never plain text.
+- **Saved hosts in nested folders** (imported paths like `Team 2 / Site / IDFS` become a real tree), with drag and drop,
+  folder colours and login defaults, favorites, recent hosts, search, and a breadcrumb in the status bar showing where the
+  current host lives. Hosts imported by older versions are converted automatically.
+- **Saved passwords**: after you type a password, KiriXterm offers to save it (Save / Not now / Never for this host), and
+  offers to update it if a saved one stops working. **Shared credentials** let many hosts use one login. Everything secret is
+  encrypted with Windows DPAPI (`safeStorage`), never plain text.
+- **Safe deletes**: every delete asks first (folders say what's inside and let you keep it), shows an **Undo** button, and goes
+  to **Recently deleted** for 30 days.
+- **Settings** (`Ctrl+,`, searchable): appearance (dark / light / follow Windows, accent, text size, density, sidebar width),
+  hosts, terminal (font, cursor, scrollback, copy on select, right-click paste, multi-line paste warning, bell, default shell),
+  connections (keepalive, timeout, default user), credentials, AI & integrations, Recently deleted.
 - **Import** from PuTTY/KiTTY (registry or `.reg`), MobaXterm (`MobaXterm.ini` / `.mxtsessions`), Tabby (`config.yaml`),
   OpenSSH (`~/.ssh/config`, with `Include`), WinSCP (`WinSCP.ini` or registry) and SecureCRT (session folder).
   You preview and tick what to import; duplicates are skipped; nothing in the other app is changed.
 - **AI sidebar** (`Ctrl+Shift+A`):
-  - Chat with Anthropic (Claude) or any OpenAI-compatible provider: OpenAI, DeepSeek, Kimi, GLM, Qwen (Alibaba), Ollama, or a custom URL.
+  - Chat with Anthropic (Claude) or any OpenAI-compatible provider: OpenAI, OpenRouter, DeepSeek, Kimi, GLM, Qwen (Alibaba), Groq,
+    Mistral, Ollama, LM Studio, or a custom URL. Connecting is one card: paste a key, KiriXterm tests it and lists the models.
+    Ollama and LM Studio running on your PC are found automatically, and keys in environment variables (such as
+    `ANTHROPIC_API_KEY`) can be imported with one click.
     It can include the terminal selection or recent output, and every code block has **Insert** (types it into the active terminal
     without pressing Enter) and **Copy**. Nothing runs by itself. API keys are DPAPI-encrypted.
   - **Claude Code** and **Codex CLI** tabs run those agents in an embedded terminal (install them with npm first).
 - **SFTP panel** (`Ctrl+Shift+F`) on the focused SSH tab's connection: browse, double-click to download, Upload button or
   drag files from Explorer, new folder.
 - **Status bar** with connection count, the focused session's address and terminal size, and Split / SFTP / AI toggles.
-- **Quick connect** palette (`Ctrl+K`), new local tab (`Ctrl+Shift+T`), close tab (`Ctrl+Shift+W`), next tab (`Ctrl+Tab`).
+- **Quick connect** palette (`Ctrl+K`, searches folder names too), new local tab (`Ctrl+Shift+T`), close tab (`Ctrl+Shift+W`
+  or middle-click), next tab (`Ctrl+Tab`), jump to tab (`Ctrl+1`…`Ctrl+9`), a list of all tabs, and mouse-wheel tab scrolling.
 
 ## Not yet
 
 Port forwarding, more than two panes, SFTP rename/delete, jump hosts (imported but not used yet), serial/telnet/RDP connections
-(imported and shown, but can't connect yet), snippets, settings screen, sync, Termius import, auto-update, code signing.
+(imported and shown, but can't connect yet), snippets, keychain, logging, sync, Termius import, auto-update, code signing.
 
 ## Get the installer
 

@@ -54,7 +54,24 @@ export async function openLocal(wc: WebContents, profile: ShellProfile, cols: nu
   return id
 }
 
-export function openSsh(wc: WebContents, host: Host, password: string | undefined, cols: number, rows: number) {
+export interface SshLogin {
+  username?: string
+  /** Saved password (or key passphrase), if any. */
+  password?: string
+  keyPath?: string
+  /** Where a password typed during login can be saved: on the host or on its shared credential. */
+  saveTo?: { kind: 'host' | 'credential'; id: string; name: string }
+}
+
+export interface SshOptions {
+  keepaliveSec: number
+  timeoutSec: number
+  /** Called after a successful login that used a password the user typed. */
+  onTypedPassword?: (sessionId: string, password: string, replacedSaved: boolean) => void
+}
+
+export function openSsh(wc: WebContents, host: Host, login: SshLogin, opts: SshOptions, cols: number, rows: number) {
+  const password = login.password
   const id = randomUUID()
   const emit = emitter(wc, id)
   const conn = new Client()
@@ -88,15 +105,17 @@ export function openSsh(wc: WebContents, host: Host, password: string | undefine
   const cfg: ConnectConfig = {
     host: host.host,
     port: host.port ?? 22,
-    username: host.username,
-    readyTimeout: 20000,
-    keepaliveInterval: 15000,
+    username: login.username,
+    readyTimeout: Math.max(5, opts.timeoutSec) * 1000,
+    keepaliveInterval: opts.keepaliveSec > 0 ? opts.keepaliveSec * 1000 : 0
   }
-  if (host.auth === 'key' && host.keyPath) {
+  const keyPath = login.keyPath && (host.auth === 'key' || login.saveTo?.kind === 'credential') ? login.keyPath : undefined
+  if (keyPath) {
     try {
-      cfg.privateKey = readFileSync(host.keyPath.replace(/^~/, homedir()))
+      cfg.privateKey = readFileSync(keyPath.replace(/^~/, homedir()).replace(/%USERPROFILE%/i, homedir()))
+      if (password) cfg.passphrase = password
     } catch (e) {
-      emit.status('error', `Could not read key file ${host.keyPath}: ${(e as Error).message}`)
+      emit.status('error', `Could not read key file ${keyPath}: ${(e as Error).message}`)
     }
   }
   if (host.auth === 'agent' || !host.auth) {
@@ -120,11 +139,15 @@ export function openSsh(wc: WebContents, host: Host, password: string | undefine
   }) as unknown as ConnectConfig['hostVerifier']
 
   // Try methods in order: key file, agent, password (saved or asked), keyboard-interactive.
-  const user = host.username ?? ''
+  const user = login.username ?? ''
   const order: string[] = []
   if (cfg.privateKey) order.push('publickey')
   if (cfg.agent) order.push('agent')
+  // A saved password goes first; if the server rejects it, ask once before trying keyboard-interactive.
+  if (password && !cfg.privateKey) order.push('password-saved')
   order.push('password', 'keyboard-interactive')
+  let typedPassword: string | undefined
+  let triedSaved = false
   const allowed = (methods: string[] | null | undefined, m: string) => !methods || methods.includes(m)
 
   cfg.authHandler = ((methods: string[] | null, _partial: boolean, next: (a: unknown) => void) => {
@@ -133,9 +156,16 @@ export function openSsh(wc: WebContents, host: Host, password: string | undefine
       if (m === 'publickey' && allowed(methods, 'publickey'))
         return next({ type: 'publickey', username: user, key: cfg.privateKey })
       if (m === 'agent' && allowed(methods, 'publickey')) return next({ type: 'agent', username: user, agent: cfg.agent })
+      if (m === 'password-saved' && allowed(methods, 'password')) {
+        triedSaved = true
+        return next({ type: 'password', username: user, password })
+      }
       if (m === 'password' && allowed(methods, 'password')) {
-        if (password) return next({ type: 'password', username: user, password })
-        ask(`${user}@${host.host}'s password: `, false).then((pw) => next({ type: 'password', username: user, password: pw }))
+        const prompt = triedSaved ? 'The saved password was not accepted.\r\n' : ''
+        ask(`${prompt}${user}@${host.host}'s password: `, false).then((pw) => {
+          typedPassword = pw
+          next({ type: 'password', username: user, password: pw })
+        })
         return
       }
       if (m === 'keyboard-interactive' && allowed(methods, 'keyboard-interactive'))
@@ -159,6 +189,8 @@ export function openSsh(wc: WebContents, host: Host, password: string | undefine
   }) as unknown as ConnectConfig['authHandler']
 
   conn.on('ready', () => {
+    if (typedPassword) opts.onTypedPassword?.(id, typedPassword, triedSaved)
+    typedPassword = undefined
     conn.shell({ term: 'xterm-256color', cols, rows }, (err, s) => {
       if (err) return emit.status('error', err.message)
       stream = s

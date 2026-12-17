@@ -11,7 +11,26 @@ const api: KiriApi = {
   hosts: {
     list: () => ipcRenderer.invoke('hosts:list'),
     save: (h, pw) => ipcRenderer.invoke('hosts:save', h, pw),
-    remove: (id) => ipcRenderer.invoke('hosts:remove', id)
+    remove: (id) => ipcRenderer.invoke('hosts:remove', id),
+    move: (id, folderId, beforeId) => ipcRenderer.invoke('hosts:move', id, folderId, beforeId)
+  },
+  folders: {
+    list: () => ipcRenderer.invoke('folders:list'),
+    save: (f) => ipcRenderer.invoke('folders:save', f),
+    stats: (id) => ipcRenderer.invoke('folders:stats', id),
+    remove: (id, mode) => ipcRenderer.invoke('folders:remove', id, mode),
+    move: (id, parentId, beforeId) => ipcRenderer.invoke('folders:move', id, parentId, beforeId)
+  },
+  credentials: {
+    list: () => ipcRenderer.invoke('credentials:list'),
+    save: (c, secret) => ipcRenderer.invoke('credentials:save', c, secret),
+    usage: (id) => ipcRenderer.invoke('credentials:usage', id),
+    remove: (id) => ipcRenderer.invoke('credentials:remove', id)
+  },
+  trash: {
+    list: () => ipcRenderer.invoke('trash:list'),
+    restore: (id) => ipcRenderer.invoke('trash:restore', id),
+    purge: (id) => ipcRenderer.invoke('trash:purge', id)
   },
   import: {
     detect: () => ipcRenderer.invoke('import:detect'),
@@ -28,7 +47,9 @@ const api: KiriApi = {
     onData: (cb) => on('session:data', cb),
     onStatus: (cb) => on('session:status', cb),
     onPrompt: (cb) => on('session:prompt', cb),
-    answerPrompt: (id, t) => ipcRenderer.send('session:answer', id, t)
+    answerPrompt: (id, t) => ipcRenderer.send('session:answer', id, t),
+    onOfferSave: (cb) => on('session:offerSave', cb),
+    answerSave: (id, choice) => ipcRenderer.invoke('session:answerSave', id, choice)
   },
   sftp: {
     list: (id, dir) => ipcRenderer.invoke('sftp:list', id, dir),
@@ -46,12 +67,20 @@ const api: KiriApi = {
     providers: () => ipcRenderer.invoke('ai:providers'),
     saveProvider: (p, k) => ipcRenderer.invoke('ai:saveProvider', p, k),
     removeProvider: (id) => ipcRenderer.invoke('ai:removeProvider', id),
+    models: (p, key) => ipcRenderer.invoke('ai:models', p, key),
+    detectLocal: () => ipcRenderer.invoke('ai:detectLocal'),
+    envKeys: () => ipcRenderer.invoke('ai:envKeys'),
+    importEnvKey: (env) => ipcRenderer.invoke('ai:importEnvKey', env),
     chat: (pid, msgs) => ipcRenderer.invoke('ai:chat', pid, msgs),
     cancel: (id) => ipcRenderer.send('ai:cancel', id),
     onChunk: (cb) => on('ai:chunk', cb),
     onDone: (cb) => on('ai:done', cb),
     onError: (cb) => on('ai:error', cb),
     openAgent: (id, c, r) => ipcRenderer.invoke('ai:openAgent', id, c, r)
+  },
+  app: {
+    openExternal: (url) => ipcRenderer.send('app:openExternal', url),
+    version: () => ipcRenderer.invoke('app:version')
   },
   window: {
     minimize: () => ipcRenderer.send('window:minimize'),

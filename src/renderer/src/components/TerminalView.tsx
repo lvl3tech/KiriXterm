@@ -1,8 +1,9 @@
 import { FitAddon } from '@xterm/addon-fit'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { Terminal } from '@xterm/xterm'
+import { KeyRound } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import type { SessionStatus, Settings } from '@shared/types'
+import type { SaveOffer, SessionStatus, Settings } from '@shared/types'
 import { terminals } from '../terminals'
 import { darkTerm, lightTerm } from '../theme'
 
@@ -36,6 +37,14 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
   const fitRef = useRef<FitAddon>(undefined)
   const termRef = useRef<Terminal>(undefined)
   const [banner, setBanner] = useState<{ status: SessionStatus; message?: string }>()
+  const [offer, setOffer] = useState<SaveOffer>()
+  const [pasteAsk, setPasteAsk] = useState<string>()
+  const [saveError, setSaveError] = useState<string>()
+  const [bell, setBell] = useState(false)
+  const sidRef = useRef<string>(undefined)
+  // Event handlers set up once read the latest settings through this ref.
+  const settingsRef = useRef(settings)
+  settingsRef.current = settings
 
   useEffect(() => {
     const term = new Terminal({
@@ -43,8 +52,9 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
       fontFamily: settings.fontFamily,
       fontSize: settings.fontSize,
       cursorStyle: settings.cursorStyle,
-      cursorBlink: true,
-      scrollback: 10000,
+      cursorBlink: settings.cursorBlink,
+      lineHeight: settings.lineHeight,
+      scrollback: settings.scrollback,
       theme: dark ? darkTerm : lightTerm
     })
     const fit = new FitAddon()
@@ -54,7 +64,7 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
     fit.fit()
     termRef.current = term
     fitRef.current = fit
-    const entry: { term: Terminal; sessionId?: string } = { term }
+    const entry: { term: Terminal; sessionId?: string; paste?: (t: string) => void } = { term }
     terminals.set(tab.id, entry)
 
     // Answers to password / host-key prompts are typed into the terminal, like OpenSSH.
@@ -84,8 +94,51 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
           prompt = { echo, buf: '' }
           term.write('\r\n' + text)
         })
-      )
+      ),
+      h.session.onOfferSave((sid, o) => route(sid, () => setOffer(o)))
     )
+
+    // Clipboard: copy on select, right-click copy/paste, and a check before pasting several lines.
+    const paste = (text: string) => {
+      if (!text) return
+      if (settingsRef.current.multilinePasteWarning && !prompt && /\r?\n./.test(text.replace(/\r?\n$/, ''))) setPasteAsk(text)
+      else term.paste(text)
+    }
+    entry.paste = paste
+    const onPaste = (e: ClipboardEvent) => {
+      const text = e.clipboardData?.getData('text/plain') ?? ''
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      paste(text)
+    }
+    const onContext = (e: MouseEvent) => {
+      if (!settingsRef.current.rightClickPaste) return
+      e.preventDefault()
+      const sel = term.getSelection()
+      if (sel) {
+        navigator.clipboard.writeText(sel)
+        term.clearSelection()
+      } else navigator.clipboard.readText().then(paste)
+    }
+    const host = el.current!
+    host.addEventListener('paste', onPaste, true)
+    host.addEventListener('contextmenu', onContext)
+    offs.push(
+      () => host.removeEventListener('paste', onPaste, true),
+      () => host.removeEventListener('contextmenu', onContext)
+    )
+    const selDisp = term.onSelectionChange(() => {
+      const sel = term.getSelection()
+      if (settingsRef.current.copyOnSelect && sel) navigator.clipboard.writeText(sel)
+    })
+    const bellDisp = term.onBell(() => {
+      const mode = settingsRef.current.bell
+      if (mode === 'flash') {
+        setBell(true)
+        setTimeout(() => setBell(false), 160)
+      } else if (mode === 'sound') beep()
+    })
+    offs.push(() => selDisp.dispose(), () => bellDisp.dispose())
 
     const input = term.onData((d) => {
       if (!sessionId) return
@@ -118,6 +171,7 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
     open
       .then((sid) => {
         sessionId = sid
+        sidRef.current = sid
         entry.sessionId = sid
         for (const e of early.splice(0)) if (e.sid === sid) e.run()
       })
@@ -155,6 +209,9 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
     t.options.fontFamily = settings.fontFamily
     t.options.fontSize = settings.fontSize
     t.options.cursorStyle = settings.cursorStyle
+    t.options.cursorBlink = settings.cursorBlink
+    t.options.lineHeight = settings.lineHeight
+    t.options.scrollback = settings.scrollback
     fitRef.current?.fit()
   }, [dark, settings])
 
@@ -173,7 +230,94 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
     >
       {header}
       {banner?.status === 'connecting' && <div className="term-banner">{banner.message ?? 'Connecting…'}</div>}
-      <div className="terminal" ref={el} />
+      {offer && (
+        <div className="term-bar">
+          <KeyRound size={14} />
+          <span>
+            {offer.replaced
+              ? `The saved password for ${offer.name} didn't work. Update it with the one you just typed?`
+              : offer.kind === 'credential'
+                ? `Save this password in the shared credential “${offer.name}”?`
+                : `Save the password for ${offer.name}? You won't need to type it next time.`}
+          </span>
+          <span className="spacer" />
+          <button
+            className="btn small primary"
+            onClick={async () => {
+              const err = sidRef.current ? await window.kiri.session.answerSave(sidRef.current, 'save') : undefined
+              setOffer(undefined)
+              if (err) {
+                setSaveError(err)
+                setTimeout(() => setSaveError(undefined), 6000)
+              }
+            }}
+          >
+            {offer.replaced ? 'Update' : 'Save'}
+          </button>
+          <button
+            className="btn small"
+            onClick={() => {
+              if (sidRef.current) window.kiri.session.answerSave(sidRef.current, 'later')
+              setOffer(undefined)
+            }}
+          >
+            Not now
+          </button>
+          {offer.kind === 'host' && !offer.replaced && (
+            <button
+              className="btn small ghost"
+              onClick={() => {
+                if (sidRef.current) window.kiri.session.answerSave(sidRef.current, 'never')
+                setOffer(undefined)
+              }}
+            >
+              Never for this host
+            </button>
+          )}
+        </div>
+      )}
+      {saveError && <div className="term-bar warn">The password was not saved: {saveError}</div>}
+      {pasteAsk !== undefined && (
+        <div className="term-bar warn">
+          <span>
+            Paste {pasteAsk.replace(/\r?\n$/, '').split(/\r?\n/).length} lines? Each line may run as a command.
+          </span>
+          <span className="spacer" />
+          <button
+            className="btn small primary"
+            onClick={() => {
+              termRef.current?.paste(pasteAsk)
+              setPasteAsk(undefined)
+              termRef.current?.focus()
+            }}
+          >
+            Paste
+          </button>
+          <button
+            className="btn small"
+            onClick={() => {
+              setPasteAsk(undefined)
+              termRef.current?.focus()
+            }}
+          >
+            Cancel
+          </button>
+        </div>
+      )}
+      <div className={'terminal' + (bell ? ' bell' : '')} ref={el} />
     </div>
   )
+}
+
+let audio: AudioContext | undefined
+function beep() {
+  audio ??= new AudioContext()
+  const o = audio.createOscillator()
+  const g = audio.createGain()
+  o.frequency.value = 880
+  g.gain.setValueAtTime(0.08, audio.currentTime)
+  g.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + 0.15)
+  o.connect(g).connect(audio.destination)
+  o.start()
+  o.stop(audio.currentTime + 0.16)
 }
