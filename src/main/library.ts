@@ -328,7 +328,10 @@ const OPTION_KEYS: (keyof HostOptions)[] = [
   'fontSize',
   'lineHeight',
   'cursorStyle',
-  'scrollback'
+  'scrollback',
+  'logAuto',
+  'logDir',
+  'highlightSets'
 ]
 
 /**

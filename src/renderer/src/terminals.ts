@@ -12,6 +12,10 @@ export const terminals = new Map<
     sendEnable?: () => void
     /** Serial: sends a break. */
     sendBreak?: () => void
+    /** Starts or stops the session log. */
+    toggleLog?: () => void
+    /** Opens the find bar. */
+    openFind?: () => void
   }
 >()
 

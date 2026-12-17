@@ -1,4 +1,4 @@
-import { AppWindow, Bot, ChevronDown, ChevronRight, Columns2, FolderTree, KeyRound, Moon, PanelLeft, Plus, Search, Settings as SettingsIcon, Sun, X, Zap } from 'lucide-react'
+import { AppWindow, Bot, ChevronDown, ChevronRight, Columns2, FileText, FolderTree, KeyRound, Moon, PanelLeft, Plus, Search, Settings as SettingsIcon, Sun, X, Zap } from 'lucide-react'
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { AiProvider } from '@shared/ai'
 import { DEFAULT_SERIAL, DEFAULT_SETTINGS, type Credential, type Folder, type Host, type ExportScope, type SessionStatus, type Settings, type ShellProfile, type TrashEntry } from '@shared/types'
@@ -47,6 +47,7 @@ export function App() {
   const [focused, setFocused] = useState<string>()
   const [status, setStatus] = useState<Record<string, SessionStatus>>({})
   const [sizes, setSizes] = useState<Record<string, string>>({})
+  const [logs, setLogs] = useState<Record<string, string | undefined>>({})
   const [editing, setEditing] = useState<{ host?: Host; folderId?: string }>()
   const [editingFolder, setEditingFolder] = useState<{ folder?: Folder; parentId?: string }>()
   const [importing, setImporting] = useState(false)
@@ -649,6 +650,7 @@ export function App() {
                 settings={settings}
                 onStatus={(id, s) => setStatus((m) => ({ ...m, [id]: s }))}
                 onFocus={setFocused}
+                onLog={(id, p) => setLogs((m) => (m[id] === p ? m : { ...m, [id]: p }))}
                 onSize={(id, c, r) => setSizes((m) => (m[id] === `${c}×${r}` ? m : { ...m, [id]: `${c}×${r}` }))}
                 header={
                   split ? (
@@ -719,6 +721,28 @@ export function App() {
             {focusedHost?.protocol === 'serial' && focusedTab && status[focusedTab.id] === 'connected' && (
               <button onClick={() => terminals.get(focusedTab.id)?.sendBreak?.()} title="Send a break, for ROMMON or the boot menu (Ctrl+Shift+B)">
                 <Zap size={13} /> Break
+              </button>
+            )}
+            {focusedTab && status[focusedTab.id] === 'connected' && (
+              <button
+                className={'status-log' + (logs[focusedTab.id] ? ' on' : '')}
+                onClick={() => terminals.get(focusedTab.id)?.toggleLog?.()}
+                onContextMenu={(e) => {
+                  e.preventDefault()
+                  void window.kiri.session.showLog(logs[focusedTab.id])
+                }}
+                title={
+                  logs[focusedTab.id]
+                    ? `Logging to ${logs[focusedTab.id]}. Click to stop, right-click to show the file (Ctrl+Shift+L)`
+                    : 'Start logging this session to a file. Right-click to open the log folder (Ctrl+Shift+L)'
+                }
+              >
+                {logs[focusedTab.id] ? 'Logging' : <><FileText size={13} /> Log</>}
+              </button>
+            )}
+            {focusedTab && (
+              <button onClick={() => terminals.get(focusedTab.id)?.openFind?.()} title="Find in the scrollback (Ctrl+Shift+H)">
+                <Search size={13} /> Find
               </button>
             )}
             {focusedTab && sizes[focusedTab.id] && <span>{sizes[focusedTab.id]}</span>}

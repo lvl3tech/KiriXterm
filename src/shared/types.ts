@@ -1,4 +1,5 @@
 import type { AgentStatus, AiProvider, ChatMessage } from './ai'
+import type { HighlightRule } from './highlight'
 
 export interface ModelCheck {
   ok: boolean
@@ -119,10 +120,16 @@ export interface HostOptions {
   lineHeight?: number
   cursorStyle?: 'block' | 'bar' | 'underline'
   scrollback?: number
+  /** Start a session log as soon as the host connects. */
+  logAuto?: boolean
+  /** Folder for this host's logs. */
+  logDir?: string
+  /** Keyword highlighting rule sets for this host, by id (see HIGHLIGHT_SETS). An empty list turns them off. */
+  highlightSets?: string[]
 }
 
 /** Keys of HostOptions that change how the terminal looks, applied in the renderer. */
-export const TERMINAL_OPTION_KEYS = ['fontFamily', 'fontSize', 'lineHeight', 'cursorStyle', 'scrollback'] as const
+export const TERMINAL_OPTION_KEYS = ['fontFamily', 'fontSize', 'lineHeight', 'cursorStyle', 'scrollback', 'highlightSets'] as const
 
 /** A reusable login: a username plus a saved password, or a key file. */
 export interface Credential {
@@ -226,6 +233,19 @@ export interface Settings {
   backspace: 'del' | 'ctrl-h'
   legacySsh: boolean
   autoLogin: boolean
+  // Logging
+  logAuto: boolean
+  /** Empty means Documents\\KiriXterm\\Logs. */
+  logDir: string
+  /** File name with {host}, {address}, {folder}, {date}, {time}, {protocol}. Slashes make subfolders. */
+  logFileName: string
+  logTimestamps: boolean
+  /** Keep escape codes (colors, cursor moves) instead of plain text. */
+  logRaw: boolean
+  // Highlighting
+  highlight: boolean
+  highlightSets: string[]
+  customHighlights: HighlightRule[]
   // AI
   aiContextLines: number
   /** Agent tabs shown in the AI panel, in order. */
@@ -268,6 +288,14 @@ export const DEFAULT_SETTINGS: Settings = {
   backspace: 'del',
   legacySsh: false,
   autoLogin: true,
+  logAuto: false,
+  logDir: '',
+  logFileName: '{folder}/{host}_{date}_{time}.log',
+  logTimestamps: true,
+  logRaw: false,
+  highlight: true,
+  highlightSets: ['aruba', 'cisco', 'common'],
+  customHighlights: [],
   aiContextLines: 60,
   agentTabs: ['claude', 'codex'],
   customAgents: []
@@ -339,6 +367,12 @@ export interface KiriApi {
     sendEnable(sessionId: string): Promise<string | undefined>
     /** Serial only: send a break signal (for ROMMON or boot menus). */
     sendBreak(sessionId: string): Promise<void>
+    /** Starts or stops the session log. Resolves to the log file's path while logging. */
+    setLogging(sessionId: string, on: boolean, title?: string): Promise<string | undefined>
+    logState(sessionId: string): Promise<string | undefined>
+    onLog(cb: (sessionId: string, path: string | undefined) => void): () => void
+    /** Opens Explorer at the log file (or the logs folder). */
+    showLog(path?: string): void
   }
   sftp: {
     list(sessionId: string, dir: string): Promise<{ path: string; entries: RemoteEntry[] }>

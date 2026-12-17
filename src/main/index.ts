@@ -1,9 +1,10 @@
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } from 'electron'
+import { existsSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { AI_PRESETS, type AiProvider, type ChatMessage } from '@shared/ai'
 import { agentStatus, ensureNpmOnPath, findAgent, shellFor } from './agents'
 import type { Credential, ExportFormat, ExportScope, Folder, Handoff, Host, ImportSource, SaveOffer, Settings } from '@shared/types'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { EXT as EXPORT_EXT, parseKiri, pickScope, toCsv, toKiri, toMobaXterm, toOpenSsh, type KiriExtras } from './exporters'
 import { randomUUID } from 'node:crypto'
 import { cancelChat, startChat } from './ai'
@@ -13,6 +14,9 @@ import { listSerialPorts, openLocal, openSerial, openSsh, openTelnet, sessionOps
 import { basename as baseName } from 'node:path'
 import { detectShells } from './shells'
 import { store } from './store'
+import { folderPath } from './library'
+import { expandPath, logFilePath } from './sessionLog'
+import { homedir } from 'node:os'
 
 let win: BrowserWindow | undefined
 
@@ -100,6 +104,39 @@ function createWindow(detached?: { token: string; at?: { x: number; y: number } 
     })
   }
   return w
+}
+
+/** Where a host's (or a local tab's) logs go: its own folder, else Settings, else Documents\\KiriXterm\\Logs. */
+function logDirFor(host?: Host): string {
+  const settings = store.getSettings()
+  const dir = (host && store.effectiveOptions(host).logDir) || settings.logDir
+  return dir ? expandPath(dir, process.env, homedir()) : join(app.getPath('documents'), 'KiriXterm', 'Logs')
+}
+
+/** Starts logging a session to a new file named from the Settings pattern. */
+function startLog(sessionId: string, host?: Host, title?: string): string {
+  const settings = store.getSettings()
+  const path = logFilePath(logDirFor(host), settings.logFileName, {
+    host: host?.name ?? title ?? 'session',
+    address: host?.host,
+    folder: host ? folderPath({ folders: store.listFolders() }, host.folderId).map((f) => f.name).join('/') : 'Local',
+    protocol: host?.protocol ?? 'local'
+  })
+  const what = host ? `${host.name} (${host.protocol === 'serial' ? host.host : `${host.protocol} ${host.host}:${host.port ?? ''}`})` : (title ?? 'Local shell')
+  return sessionOps.startLog(sessionId, path, { timestamps: settings.logTimestamps, raw: settings.logRaw }, `KiriXterm log: ${what}`)
+}
+
+/** Opens a host session and starts its log if the host (or Settings) says so. */
+async function withAutoLog(host: Host, open: Promise<string> | string): Promise<string> {
+  const id = await open
+  if (store.effectiveOptions(host).logAuto) {
+    try {
+      startLog(id, host)
+    } catch (e) {
+      console.error('Could not start log', e)
+    }
+  }
+  return id
 }
 
 function registerIpc() {
@@ -223,7 +260,7 @@ function registerIpc() {
         timeoutSec: eff.connectTimeoutSec,
         autoLogin: eff.autoLogin ? { username: login.username || undefined, password: login.password } : undefined
       }
-      return host.protocol === 'telnet' ? openTelnet(e.sender, host, opts, cols, rows) : openSerial(e.sender, host, opts)
+      return withAutoLog(host, host.protocol === 'telnet' ? openTelnet(e.sender, host, opts, cols, rows) : openSerial(e.sender, host, opts))
     }
     if (host.protocol !== 'ssh') throw new Error(`${host.protocol.toUpperCase()} connections are not supported yet`)
     const login = store.resolveLogin(host)
@@ -232,7 +269,7 @@ function registerIpc() {
       : { kind: 'host', id: host.id, name: host.name }
     store.touchHost(host.id)
     const wc = e.sender
-    return openSsh(
+    return withAutoLog(host, openSsh(
       wc,
       host,
       { username: login.username || settings.defaultUsername || undefined, password: login.password, keyPath: login.keyPath, saveTo },
@@ -255,7 +292,7 @@ function registerIpc() {
       },
       cols,
       rows
-    )
+    ))
   })
   ipcMain.handle('session:answerSave', (_e, sid: string, choice: 'save' | 'later' | 'never'): string | undefined => {
     const p = pendingSaves.get(sid)
@@ -299,6 +336,26 @@ function registerIpc() {
     if (!secret) return `The credential “${name}” has no saved password.`
     // The secret goes straight to the device; the window never sees it.
     sessionOps.write(id, secret + '\r')
+  })
+  ipcMain.handle('session:setLogging', (e, id: string, on: boolean, title?: string) => {
+    if (sessionOps.ownerOf(id) !== e.sender) throw new Error('That tab is not in this window.')
+    if (!on) return sessionOps.stopLog(id)
+    const hostId = sessionOps.hostOf(id)
+    return startLog(id, hostId ? store.getHost(hostId) : undefined, typeof title === 'string' ? title.slice(0, 80) : undefined)
+  })
+  ipcMain.handle('session:logState', (_e, id: string) => sessionOps.logPath(id))
+  ipcMain.on('session:showLog', (_e, path?: string) => {
+    // Only reveal log files; the window can't use this to open anything else.
+    if (typeof path === 'string' && /\.log$/i.test(path) && existsSync(path)) shell.showItemInFolder(path)
+    else {
+      const dir = logDirFor()
+      try {
+        mkdirSync(dir, { recursive: true })
+        void shell.openPath(dir)
+      } catch {
+        /* nothing to show */
+      }
+    }
   })
   ipcMain.handle('session:sendBreak', (e, id: string) => {
     if (sessionOps.ownerOf(id) !== e.sender) throw new Error('That tab is not in this window.')
