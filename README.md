@@ -1,12 +1,12 @@
 # KiriXterm
 
-A modern SSH and terminal client for Windows, with a macOS-style look (traffic-light title bar,
-translucent Mica sidebar, light and dark themes) and one-click import of saved sessions from other apps.
+A modern SSH and terminal client for Windows. It has a calm "Graphite" look with dark and light themes and native
+Windows window buttons (with Snap Layouts). It also imports your saved sessions from other apps in one click.
 
 
 ## What works in this first version
 
-- **Tabs** for SSH and local shells (PowerShell 7, Windows PowerShell, CMD, WSL, Git Bash are detected).
+- **Tabs and split panes** (`Ctrl+Shift+D` splits the current tab into a second connection side by side) for SSH and local shells (PowerShell 7, Windows PowerShell, CMD, WSL, Git Bash are detected).
 - **SSH** with password, private key, SSH agent (Windows OpenSSH agent) and keyboard-interactive / 2FA prompts.
   Host keys are checked trust-on-first-use, with a loud warning if a server's key changes.
 - **Saved hosts** with groups, colours and search. Passwords are encrypted with Windows DPAPI (`safeStorage`), never plain text.
@@ -18,11 +18,14 @@ translucent Mica sidebar, light and dark themes) and one-click import of saved s
     It can include the terminal selection or recent output, and every code block has **Insert** (types it into the active terminal
     without pressing Enter) and **Copy**. Nothing runs by itself. API keys are DPAPI-encrypted.
   - **Claude Code** and **Codex CLI** tabs run those agents in an embedded terminal (install them with npm first).
+- **SFTP panel** (`Ctrl+Shift+F`) on the focused SSH tab's connection: browse, double-click to download, Upload button or
+  drag files from Explorer, new folder.
+- **Status bar** with connection count, the focused session's address and terminal size, and Split / SFTP / AI toggles.
 - **Quick connect** palette (`Ctrl+K`), new local tab (`Ctrl+Shift+T`), close tab (`Ctrl+Shift+W`), next tab (`Ctrl+Tab`).
 
 ## Not yet
 
-SFTP file browser, split panes, port forwarding, jump hosts (imported but not used yet), serial/telnet/RDP connections
+Port forwarding, more than two panes, SFTP rename/delete, jump hosts (imported but not used yet), serial/telnet/RDP connections
 (imported and shown, but can't connect yet), snippets, settings screen, sync, Termius import, auto-update, code signing.
 
 ## Run it on Windows

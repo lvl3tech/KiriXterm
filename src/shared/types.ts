@@ -58,7 +58,7 @@ export interface Settings {
   fontFamily: string
   fontSize: number
   cursorStyle: 'block' | 'bar' | 'underline'
-  vibrancy: 'mica' | 'acrylic' | 'none'
+  vibrancy: 'none' | 'acrylic' | 'none'
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -66,7 +66,7 @@ export const DEFAULT_SETTINGS: Settings = {
   fontFamily: '"Cascadia Code", "JetBrains Mono", Consolas, monospace',
   fontSize: 14,
   cursorStyle: 'bar',
-  vibrancy: 'mica'
+  vibrancy: 'none'
 }
 
 /** The API the preload script exposes on window.kiri. */
@@ -117,5 +117,5 @@ export interface KiriApi {
     openAgent(agentId: string, cols: number, rows: number): Promise<string>
   }
   settings: { get(): Promise<Settings>; set(s: Partial<Settings>): Promise<Settings> }
-  window: { minimize(): void; maximize(): void; close(): void; platform: string }
+  window: { minimize(): void; maximize(): void; close(): void; setTheme(dark: boolean): void; platform: string }
 }

@@ -11,6 +11,12 @@ import { store } from './store'
 
 let win: BrowserWindow | undefined
 
+const overlay = (dark: boolean) => ({
+  color: '#00000000',
+  symbolColor: dark ? '#d8d8e0' : '#3a3a40',
+  height: 48
+})
+
 function createWindow() {
   const settings = store.getSettings()
   const isWin = process.platform === 'win32'
@@ -20,11 +26,12 @@ function createWindow() {
     minWidth: 760,
     minHeight: 480,
     show: false,
-    frame: false,
+    // Native Windows caption buttons (with Snap Layouts) drawn over our own title bar.
     titleBarStyle: 'hidden',
+    titleBarOverlay: overlay(nativeTheme.shouldUseDarkColors),
     // Windows 11 Mica / Acrylic gives the translucent, Mac-like sidebar.
     backgroundMaterial: isWin && settings.vibrancy !== 'none' ? settings.vibrancy : undefined,
-    backgroundColor: isWin && settings.vibrancy !== 'none' ? '#00000000' : nativeTheme.shouldUseDarkColors ? '#1c1c1e' : '#f5f5f7',
+    backgroundColor: isWin && settings.vibrancy !== 'none' ? '#00000000' : nativeTheme.shouldUseDarkColors ? '#131316' : '#f4f4f7',
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
@@ -124,6 +131,9 @@ function registerIpc() {
   ipcMain.on('window:minimize', () => win?.minimize())
   ipcMain.on('window:maximize', () => (win?.isMaximized() ? win.unmaximize() : win?.maximize()))
   ipcMain.on('window:close', () => win?.close())
+  ipcMain.on('window:theme', (_e, dark: boolean) => {
+    if (process.platform !== 'darwin') win?.setTitleBarOverlay(overlay(dark))
+  })
 }
 
 app.whenReady().then(() => {

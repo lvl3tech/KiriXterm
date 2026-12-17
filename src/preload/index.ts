@@ -57,6 +57,7 @@ const api: KiriApi = {
     minimize: () => ipcRenderer.send('window:minimize'),
     maximize: () => ipcRenderer.send('window:maximize'),
     close: () => ipcRenderer.send('window:close'),
+    setTheme: (dark) => ipcRenderer.send('window:theme', dark),
     platform: process.platform
   }
 }

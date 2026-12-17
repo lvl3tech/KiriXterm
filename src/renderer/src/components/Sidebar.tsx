@@ -1,10 +1,12 @@
-import { ChevronDown, ChevronRight, Download, Monitor, Pencil, Plus, Search, Server, Trash2 } from 'lucide-react'
+import { ChevronDown, ChevronRight, Download, Monitor, Pencil, Plus, Search, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import type { Host, ShellProfile } from '@shared/types'
 
 interface Props {
   hosts: Host[]
   shells: ShellProfile[]
+  /** host id -> live state, from the open tabs */
+  live: Record<string, 'connected' | 'connecting'>
   onConnect: (h: Host) => void
   onOpenShell: (s: ShellProfile) => void
   onEdit: (h?: Host) => void
@@ -12,7 +14,21 @@ interface Props {
   onImport: () => void
 }
 
-export function Sidebar({ hosts, shells, onConnect, onOpenShell, onEdit, onDelete, onImport }: Props) {
+const PALETTE = ['#ff8fa3', '#ffc46b', '#7ee2a8', '#6fc3ff', '#b9a6ff', '#ff9f6b', '#5fe0d0', '#f39ce6']
+export function hostColor(h: Host) {
+  if (h.color) return h.color
+  let n = 0
+  for (const c of h.group ?? h.name) n = (n * 31 + c.charCodeAt(0)) >>> 0
+  return PALETTE[n % PALETTE.length]
+}
+export function initials(name: string) {
+  const parts = name.split(/[-_.\s]+/).filter(Boolean)
+  const a = parts[0]?.[0] ?? '?'
+  const b = parts.length > 1 ? (parts[parts.length - 1].match(/\d+/)?.[0]?.slice(-1) ?? parts[1][0]) : (parts[0]?.[1] ?? '')
+  return (a + b).toUpperCase()
+}
+
+export function Sidebar({ hosts, shells, live, onConnect, onOpenShell, onEdit, onDelete, onImport }: Props) {
   const [q, setQ] = useState('')
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
 
@@ -32,17 +48,18 @@ export function Sidebar({ hosts, shells, onConnect, onOpenShell, onEdit, onDelet
     <aside className="sidebar">
       <div className="search">
         <Search size={14} />
-        <input placeholder="Search hosts" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input placeholder="Filter hosts" value={q} onChange={(e) => setQ(e.target.value)} />
       </div>
 
       <div className="sidebar-scroll">
         <div className="section-title">Local</div>
-        {shells.map((s) => (
-          <button key={s.id} className="row" onClick={() => onOpenShell(s)}>
-            <Monitor size={15} className="row-icon" />
-            <span className="row-name">{s.name}</span>
-          </button>
-        ))}
+        <div className="shell-chips">
+          {shells.map((s) => (
+            <button key={s.id} className="chip" onClick={() => onOpenShell(s)} title={`Open ${s.name}`}>
+              <Monitor size={13} /> {s.name}
+            </button>
+          ))}
+        </div>
 
         {groups.map(([group, list]) => (
           <div key={group}>
@@ -51,26 +68,41 @@ export function Sidebar({ hosts, shells, onConnect, onOpenShell, onEdit, onDelet
               <span className="count">{list.length}</span>
             </button>
             {!collapsed[group] &&
-              list.map((h) => (
-                <div key={h.id} className="row host-row" onDoubleClick={() => onConnect(h)} title="Double-click to connect">
-                  <span className="dot" style={{ background: h.color || 'var(--accent)' }} />
-                  <Server size={15} className="row-icon" />
-                  <span className="row-text">
-                    <span className="row-name">{h.name}</span>
-                    <span className="row-sub">
-                      {h.protocol === 'local' ? h.shell : `${h.username ? h.username + '@' : ''}${h.host}${h.port && h.port !== 22 ? ':' + h.port : ''}`}
+              list.map((h) => {
+                const c = hostColor(h)
+                const state = live[h.id]
+                return (
+                  <div key={h.id} className={'card' + (state ? ' live' : '')} onDoubleClick={() => onConnect(h)} title="Double-click to connect">
+                    <div className="avatar" style={{ color: c, background: `color-mix(in srgb, ${c} 18%, transparent)` }}>
+                      {initials(h.name)}
+                    </div>
+                    <div className="card-text">
+                      <span className="row-name">{h.name}</span>
+                      <span className="row-sub">
+                        {h.protocol === 'local' ? h.shell : `${h.username ? h.username + '@' : ''}${h.host}${h.port && h.port !== 22 ? ':' + h.port : ''}`}
+                      </span>
+                    </div>
+                    <span className="card-state">
+                      {state ? (
+                        <>
+                          <i className={'pulse ' + state} />
+                          {state === 'connected' ? 'live' : '…'}
+                        </>
+                      ) : (
+                        <span className="proto">{h.protocol.toUpperCase()}</span>
+                      )}
                     </span>
-                  </span>
-                  <span className="row-actions">
-                    <button title="Edit" onClick={() => onEdit(h)}>
-                      <Pencil size={13} />
-                    </button>
-                    <button title="Delete" onClick={() => onDelete(h)}>
-                      <Trash2 size={13} />
-                    </button>
-                  </span>
-                </div>
-              ))}
+                    <span className="row-actions">
+                      <button title="Edit" onClick={() => onEdit(h)}>
+                        <Pencil size={13} />
+                      </button>
+                      <button title="Delete" onClick={() => onDelete(h)}>
+                        <Trash2 size={13} />
+                      </button>
+                    </span>
+                  </div>
+                )
+              })}
           </div>
         ))}
 
