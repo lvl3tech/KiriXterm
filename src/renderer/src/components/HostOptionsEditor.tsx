@@ -11,7 +11,7 @@ export function HostOptionsEditor({ value, onChange, showLogin = true }: { value
     if (v === undefined || v === '') delete next[k]
     onChange(Object.keys(next).length ? next : undefined)
   }
-  const tri = (k: 'legacySsh' | 'autoLogin' | 'logAuto') => (
+  const tri = (k: 'legacySsh' | 'autoLogin' | 'logAuto' | 'autoReconnect') => (
     <select value={o[k] === undefined ? '' : o[k] ? 'on' : 'off'} onChange={(e) => set(k, e.target.value === '' ? undefined : e.target.value === 'on')}>
       <option value="">Inherited</option>
       <option value="on">On</option>
@@ -119,6 +119,14 @@ export function HostOptionsEditor({ value, onChange, showLogin = true }: { value
             <option value="common">General words only</option>
             <option value="none">Off</option>
           </select>
+        </label>
+        <label title="Reconnect by itself after the connection drops (not after you log out).">
+          Reconnect when dropped
+          {tri('autoReconnect')}
+        </label>
+        <label title="socks5://host:1080 or http://host:8080. A login is asked for when the proxy wants one.">
+          Proxy
+          <input value={o.proxy ?? ''} placeholder="Inherited" onChange={(e) => set('proxy', e.target.value.trim() || undefined)} />
         </label>
       </div>
     </details>

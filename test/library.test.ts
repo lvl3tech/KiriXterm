@@ -139,3 +139,36 @@ describe('AI helpers', () => {
     expect(e.message).toMatch(/didn't accept the API key/)
   })
 })
+
+describe('jump hosts and login scripts', () => {
+  it('uses the host’s own jump hosts, else the nearest folder’s, skipping itself, non-SSH and missing hosts', () => {
+    const l = fresh([
+      { name: 'bastion', host: '10.0.0.1' },
+      { name: 'inner', host: '10.0.0.2' },
+      { name: 'console', protocol: 'telnet', host: '10.0.0.3' },
+      { name: 'sw1', host: '10.1.1.1' }
+    ])
+    l.folders = [
+      { id: 'f1', name: 'Site', defaults: { jumpHostIds: ['h0'], loginScript: 'expect #\nsend terminal length 0' } },
+      { id: 'f2', name: 'Core', parentId: 'f1', defaults: { jumpHostIds: ['h0', 'h1'] } }
+    ]
+    const sw = l.hosts[3]
+    sw.folderId = 'f2'
+    expect(lib.resolveJumps(l, sw).map((h) => h.name)).toEqual(['bastion', 'inner'])
+    sw.jumpHostIds = ['h3', 'h2', 'gone', 'h1']
+    expect(lib.resolveJumps(l, sw).map((h) => h.name)).toEqual(['inner'])
+    expect(lib.resolveLoginScript(l, sw)).toContain('terminal length 0')
+    sw.loginScript = 'send show clock'
+    expect(lib.resolveLoginScript(l, sw)).toBe('send show clock')
+  })
+
+  it('reads imported ProxyJump text', () => {
+    expect(lib.parseProxyJump('admin@jump.example.com:2200,[fe80::1],10.0.0.9')).toEqual([
+      { username: 'admin', host: 'jump.example.com', port: 2200 },
+      { username: undefined, host: 'fe80::1', port: 22 },
+      { username: undefined, host: '10.0.0.9', port: 22 }
+    ])
+    expect(lib.parseProxyJump('none')).toEqual([])
+    expect(lib.parseProxyJump(undefined)).toEqual([])
+  })
+})

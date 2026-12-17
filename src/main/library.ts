@@ -333,7 +333,9 @@ const OPTION_KEYS: (keyof HostOptions)[] = [
   'scrollback',
   'logAuto',
   'logDir',
-  'highlightSets'
+  'highlightSets',
+  'proxy',
+  'autoReconnect'
 ]
 
 /**
@@ -359,4 +361,42 @@ export function resolveEnable(lib: Pick<Library, 'folders' | 'credentials'>, hos
   let id = host.enableCredentialId
   for (const f of folderPath(lib, host.folderId).reverse()) id ??= f.defaults?.enableCredentialId
   return id ? lib.credentials.find((c) => c.id === id) : undefined
+}
+
+/** Jump hosts for a host: its own list, else the nearest folder's. Never itself, never twice. */
+export function resolveJumps(lib: Pick<Library, 'folders' | 'hosts'>, host: Host): Host[] {
+  let ids = host.jumpHostIds?.length ? host.jumpHostIds : undefined
+  for (const f of folderPath(lib, host.folderId).reverse()) if (!ids && f.defaults?.jumpHostIds?.length) ids = f.defaults.jumpHostIds
+  const seen = new Set([host.id])
+  const out: Host[] = []
+  for (const id of ids ?? []) {
+    const h = lib.hosts.find((x) => x.id === id)
+    if (!h || seen.has(id) || h.protocol !== 'ssh' || !h.host) continue
+    seen.add(id)
+    out.push(h)
+  }
+  return out
+}
+
+/** The login script that runs for a host: its own, else the nearest folder's. */
+export function resolveLoginScript(lib: Pick<Library, 'folders'>, host: Host): string | undefined {
+  if (host.loginScript?.trim()) return host.loginScript
+  for (const f of folderPath(lib, host.folderId).reverse()) if (f.defaults?.loginScript?.trim()) return f.defaults.loginScript
+  return undefined
+}
+
+/** Imported ProxyJump text: "user@host:port,host2" → hops without saved logins. */
+type JumpText = { username?: string; host: string; port: number }
+export function parseProxyJump(text: string | undefined): JumpText[] {
+  if (!text?.trim() || /^none$/i.test(text.trim())) return []
+  return text
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map((s) => {
+      const m = /^(?:([^@]+)@)?(\[[^\]]+\]|[^:]+)(?::(\d+))?$/.exec(s)
+      const hop: JumpText | undefined = m ? { username: m[1], host: m[2].replace(/^\[|\]$/g, ''), port: Number(m[3] ?? 22) } : undefined
+      return hop
+    })
+    .filter((x): x is JumpText => !!x)
 }

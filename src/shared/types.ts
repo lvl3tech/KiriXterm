@@ -52,7 +52,12 @@ export interface Host {
   /** For local shells: the executable (pwsh.exe, cmd.exe, wsl.exe, ...). */
   shell?: string
   shellArgs?: string[]
+  /** Imported ProxyJump text (user@host:port, comma separated). Used when jumpHostIds is empty. */
   jumpHost?: string
+  /** Saved SSH hosts to go through first, in order. Empty means the folder's, if any. */
+  jumpHostIds?: string[]
+  /** Steps run after connecting (expect / send / wait / enable). Empty means the folder's. */
+  loginScript?: string
   /** Serial console settings (protocol 'serial'). The COM port is kept in `host`. */
   serial?: SerialOptions
   /** A shared credential whose password "Send enable password" types (for Cisco/Aruba enable mode). */
@@ -77,7 +82,15 @@ export interface Folder {
   color?: string
   order?: number
   /** Defaults that new hosts in this folder (and hosts with no value of their own) use. */
-  defaults?: { username?: string; credentialId?: string; enableCredentialId?: string; options?: HostOptions }
+  defaults?: {
+    username?: string
+    credentialId?: string
+    enableCredentialId?: string
+    options?: HostOptions
+    /** Jump hosts for hosts in this folder that set none of their own. */
+    jumpHostIds?: string[]
+    loginScript?: string
+  }
 }
 
 export type Parity = 'none' | 'even' | 'odd' | 'mark' | 'space'
@@ -131,6 +144,10 @@ export interface HostOptions {
   pasteLineDelayMs?: number
   /** Pause after each character, for very slow consoles. */
   pasteCharDelayMs?: number
+  /** SSH through a proxy: socks5://[user@]host:port or http://[user@]host:port. */
+  proxy?: string
+  /** Reconnect by itself when the connection drops (not after you log out). */
+  autoReconnect?: boolean
 }
 
 /** Keys of HostOptions that change how the terminal looks, applied in the renderer. */
@@ -258,6 +275,8 @@ export interface Settings {
   showButtonBar: boolean
   /** Changed keyboard shortcuts by action id; an empty string turns one off. */
   shortcuts: Record<string, string>
+  proxy: string
+  autoReconnect: boolean
   // AI
   aiContextLines: number
   /** Agent tabs shown in the AI panel, in order. */
@@ -318,6 +337,8 @@ export const DEFAULT_SETTINGS: Settings = {
   ],
   showButtonBar: true,
   shortcuts: {},
+  proxy: '',
+  autoReconnect: true,
   aiContextLines: 60,
   agentTabs: ['claude', 'codex'],
   customAgents: []
@@ -332,6 +353,10 @@ export interface KiriApi {
     move(id: string, folderId?: string, beforeId?: string): Promise<boolean>
     /** The host's options after folder defaults and Settings are applied. */
     effective(id: string): Promise<Required<HostOptions>>
+  }
+  knownHosts: {
+    list(): Promise<{ hostPort: string; fingerprint: string; added?: string }[]>
+    remove(hostPort: string): Promise<boolean>
   }
   serial: {
     /** COM ports on this PC. */

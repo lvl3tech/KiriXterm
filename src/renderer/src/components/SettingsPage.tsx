@@ -169,6 +169,8 @@ export function SettingsPage(p: Props) {
     { section: 'connections', label: 'Log in automatically on Telnet and serial', hint: 'Answer Username and Password prompts with the host’s saved login, once each.', keywords: 'console autologin aruba cisco', control: toggle('autoLogin') },
     { section: 'connections', label: 'Terminal type', hint: 'Sent to SSH and Telnet servers. Some older devices want vt100.', keywords: 'term xterm vt100 emulation', control: text('terminalType', 'xterm-256color') },
     { section: 'connections', label: 'Character set', keywords: 'encoding latin-1 utf-8 charset', control: seg('encoding', [['utf-8', 'UTF-8'], ['latin1', 'Latin-1'], ['windows-1252', 'Windows-1252']]) },
+    { section: 'connections', label: 'Reconnect when a connection drops', hint: 'Tries again after 3, 5, 10, 20 and 30 seconds. Not after you log out or close the session. Press Esc to stop, Enter to try now.', keywords: 'auto reconnect retry dropped', control: toggle('autoReconnect') },
+    { section: 'connections', label: 'Proxy', hint: 'socks5://host:1080 or http://host:8080. Empty means direct. You are asked for a login if the proxy wants one.', keywords: 'socks http connect corporate firewall', control: text('proxy', 'Direct') },
     { section: 'connections', label: 'Backspace key sends', hint: 'Some devices erase with ^H instead of DEL.', keywords: 'delete ctrl-h erase', control: seg('backspace', [['del', 'DEL (^?)'], ['ctrl-h', 'Ctrl+H (^H)']]) },
 
     // Logging
@@ -292,6 +294,7 @@ export function SettingsPage(p: Props) {
             {p.section === 'credentials' && <Credentials credentials={p.credentials} onChanged={p.onCredentialsChanged} onDelete={p.onDeleteCredential} />}
             {p.section === 'ai' && <AgentTabs settings={s} onChange={set} />}
             {p.section === 'ai' && <AiProviders providers={p.providers} onChange={p.onProvidersChanged} onRemove={p.onRemoveProvider} />}
+            {p.section === 'connections' && <KnownHosts />}
             {p.section === 'trash' && <Trash version={p.trashVersion} onRestored={p.onRestored} />}
             {p.section === 'about' && <About />}
           </>
@@ -427,6 +430,60 @@ export function CredentialEditor({ cred, onClose, onSaved }: { cred: Credential;
 }
 
 const KIND_LABEL: Record<TrashEntry['kind'], string> = { host: 'Host', folder: 'Folder', credential: 'Credential', aiProvider: 'AI provider' }
+
+function KnownHosts() {
+  const [items, setItems] = useState<{ hostPort: string; fingerprint: string; added?: string }[]>([])
+  const [q, setQ] = useState('')
+  const [confirm, setConfirm] = useState<string>()
+  const load = () => window.kiri.knownHosts.list().then(setItems)
+  useEffect(() => {
+    load()
+  }, [])
+  const needle = q.trim().toLowerCase()
+  const shown = items.filter((x) => !needle || x.hostPort.toLowerCase().includes(needle) || x.fingerprint.toLowerCase().includes(needle))
+  return (
+    <div className="set-group">
+      <div className="set-group-title">Known hosts ({items.length})</div>
+      <p className="hint para">
+        Host keys you have trusted. If a device was replaced or re-keyed, forget its entry here and you will be asked to trust the new key on the next connect.
+      </p>
+      {items.length > 6 && <input className="grow" placeholder="Filter by address or fingerprint" value={q} onChange={(e) => setQ(e.target.value)} />}
+      <div className="known-list">
+        {shown.map((x) => (
+          <div key={x.hostPort} className="known-row">
+            <div className="grow">
+              <div>{x.hostPort}</div>
+              <code title={x.fingerprint}>{x.fingerprint}</code>
+              {x.added && <span className="hint">Trusted {new Date(x.added).toLocaleDateString()}</span>}
+            </div>
+            {confirm === x.hostPort ? (
+              <>
+                <button
+                  className="btn small destructive"
+                  onClick={async () => {
+                    await window.kiri.knownHosts.remove(x.hostPort)
+                    setConfirm(undefined)
+                    load()
+                  }}
+                >
+                  Forget
+                </button>
+                <button className="btn small" onClick={() => setConfirm(undefined)}>
+                  Cancel
+                </button>
+              </>
+            ) : (
+              <button className="btn small" onClick={() => setConfirm(x.hostPort)}>
+                Forget…
+              </button>
+            )}
+          </div>
+        ))}
+        {items.length === 0 && <span className="hint">No host keys yet. They are added the first time you trust a server.</span>}
+      </div>
+    </div>
+  )
+}
 
 function Trash({ version, onRestored }: { version: number; onRestored: () => void }) {
   const [items, setItems] = useState<TrashEntry[]>([])

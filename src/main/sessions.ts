@@ -5,6 +5,8 @@ import { homedir } from 'node:os'
 import { basename, posix } from 'node:path'
 import { Client, type ClientChannel, type ConnectConfig, type SFTPWrapper } from 'ssh2'
 import { createConnection } from 'node:net'
+import type { Duplex } from 'node:stream'
+import { proxyConnect, type ProxySpec } from './proxy'
 import { DEFAULT_SERIAL, type Encoding, type Host, type RemoteEntry, type SessionStatus, type ShellProfile } from '@shared/types'
 import { makeAutoLogin } from './autologin'
 import { makeCodec } from './codec'
@@ -39,6 +41,10 @@ interface Owner {
   held: string[]
   status: SessionStatus
   message?: string
+  /** Main-process listeners (login scripts). */
+  watchers: Set<{ data?: (d: string) => void; status?: (s: SessionStatus) => void }>
+  /** Shows a dimmed note in the terminal. */
+  say?: (text: string) => void
 }
 const owners = new Map<string, Owner>()
 const logs = new Map<string, SessionLog>()
@@ -53,25 +59,29 @@ function stopLog(id: string, reason?: string) {
 }
 
 function emitter(wc: WebContents, id: string) {
-  const o: Owner = { wc, wcId: wc.id, held: [], status: 'connecting' }
+  const o: Owner = { wc, wcId: wc.id, held: [], status: 'connecting', watchers: new Set() }
   owners.set(id, o)
   const send = (channel: string, ...args: unknown[]) => {
     if (o.wc && !o.wc.isDestroyed()) o.wc.send(channel, id, ...args)
   }
-  return {
+  const fns = {
     data: (d: string) => {
       logs.get(id)?.write(d)
       if (o.wc) send('session:data', d)
       else o.held.push(d)
+      for (const w of o.watchers) w.data?.(d)
     },
     status: (s: SessionStatus, m?: string) => {
       o.status = s
       o.message = m
       send('session:status', s, m)
-      if (s === 'closed') stopLog(id, m ? `closed: ${m}` : 'closed')
+      if (s === 'closed' || s === 'error') stopLog(id, m ? `${s}: ${m}` : s)
+      for (const w of [...o.watchers]) w.status?.(s)
     },
     prompt: (p: string, echo: boolean) => (o.wc ? send('session:prompt', p, echo) : o.held.push('\r\n' + p))
   }
+  o.say = (t: string) => fns.data(`\r\n\x1b[90m[${t}]\x1b[0m\r\n`)
+  return fns
 }
 
 export async function openLocal(wc: WebContents, profile: ShellProfile, cols: number, rows: number) {
@@ -121,29 +131,61 @@ export interface SshOptions {
   legacySsh?: boolean
   /** Called after a successful login that used a password the user typed. */
   onTypedPassword?: (sessionId: string, password: string, replacedSaved: boolean) => void
+  /** SSH hosts to go through first, in order (ProxyJump). */
+  jumps?: Hop[]
+  /** SOCKS5 or HTTP proxy for the first connection. */
+  proxy?: ProxySpec
+}
+
+/** One SSH hop on the way to the target. */
+export interface Hop {
+  name: string
+  host: string
+  port: number
+  auth?: Host['auth']
+  login: SshLogin
+  legacySsh?: boolean
 }
 
 export function openSsh(wc: WebContents, host: Host, login: SshLogin, opts: SshOptions, cols: number, rows: number) {
-  const password = login.password
   const id = randomUUID()
   const emit = emitter(wc, id)
   const codec = makeCodec(opts.encoding, opts.backspace)
   const conn = new Client()
+  /** Jump host connections, closed with the session. */
+  const hops: Client[] = []
   let stream: ClientChannel | undefined
   const pendingAnswers: ((s: string) => void)[] = []
   let sftpPromise: Promise<SFTPWrapper> | undefined
+  let closed = false
 
   const ask = (prompt: string, echo: boolean) =>
     new Promise<string>((resolve) => {
       pendingAnswers.push(resolve)
       emit.prompt(prompt, echo)
     })
+  let shellEnded = false
+  let userClosed = false
+  const finish = (status: 'closed' | 'error', message?: string) => {
+    if (closed) return
+    closed = true
+    emit.status(status, message)
+    for (const c of hops) c.end()
+    sessions.delete(id)
+    owners.delete(id)
+  }
 
   const session: Session = {
     hostId: host.id,
     write: (d) => stream?.write(codec.encode(d)),
     resize: (c, r) => stream?.setWindow(r, c, 0, 0),
-    close: () => conn.end(),
+    close: () => {
+      userClosed = true
+      conn.end()
+      for (const c of hops) c.end()
+      // A session still connecting through hops may have no conn events to report the close.
+      setTimeout(() => finish('closed'), 2000)
+    },
     answer: (t) => pendingAnswers.shift()?.(t),
     sftp: () =>
       (sftpPromise ??= new Promise<SFTPWrapper>((resolve, reject) =>
@@ -157,36 +199,113 @@ export function openSsh(wc: WebContents, host: Host, login: SshLogin, opts: SshO
   }
   sessions.set(id, session)
 
+  const target: Hop = { name: host.name, host: host.host!, port: host.port ?? 22, auth: host.auth, login, legacySsh: opts.legacySsh }
+  const route = [...(opts.jumps ?? []), target]
+  const final = sshConfig(target, opts, ask, emit, true)
+  if (!final) return id
+
+  conn.on('ready', () => {
+    const typed = final.typed()
+    if (typed.password) opts.onTypedPassword?.(id, typed.password, typed.triedSaved)
+    conn.shell({ term: opts.terminalType || 'xterm-256color', cols, rows }, (err, s) => {
+      if (err) return emit.status('error', err.message)
+      stream = s
+      emit.status('connected')
+      s.on('data', (d: Buffer) => emit.data(codec.decode(d)))
+      s.stderr.on('data', (d: Buffer) => emit.data(codec.decode(d)))
+      s.on('close', () => {
+        shellEnded = true
+        conn.end()
+      })
+    })
+  })
+  conn.on('error', (e) => finish('error', explainSshError(e.message, !!opts.legacySsh)))
+  // The link closing under a live shell (a reload, a cable pulled) is a drop, not a logout.
+  conn.on('close', () => (stream && !shellEnded && !userClosed ? finish('error', 'Connection lost') : finish('closed')))
+
+  // Each hop's connection carries the next one: proxy → jump 1 → jump 2 → … → target.
+  ;(async () => {
+    let sock: Duplex | undefined
+    try {
+      if (opts.proxy) {
+        emit.status('connecting', `Connecting through proxy ${opts.proxy.host}:${opts.proxy.port}`)
+        sock = await proxyConnect(opts.proxy, route[0].host, route[0].port, (q) => ask(q, false), Math.max(5, opts.timeoutSec) * 1000)
+      }
+      for (let i = 0; i < route.length - 1; i++) {
+        const hop = route[i]
+        const next = route[i + 1]
+        if (closed) return
+        emit.status('connecting', `Connecting to jump host ${hop.name} (${hop.host}:${hop.port})`)
+        const c = new Client()
+        hops.push(c)
+        const cfg = sshConfig(hop, { ...opts, legacySsh: hop.legacySsh }, ask, emit, false)
+        if (!cfg) return finish('error', `Jump host ${hop.name}: could not read its key file.`)
+        await new Promise<void>((resolve, reject) => {
+          c.once('ready', () => resolve())
+          c.once('error', (e) => reject(new Error(`Jump host ${hop.name}: ${explainSshError(e.message, !!hop.legacySsh)}`)))
+          c.connect({ ...cfg.cfg, sock })
+        })
+        sock = await new Promise<Duplex>((resolve, reject) =>
+          c.forwardOut('127.0.0.1', 0, next.host, next.port, (err, ch) =>
+            err ? reject(new Error(`Jump host ${hop.name} could not reach ${next.host}:${next.port}: ${err.message}`)) : resolve(ch)
+          )
+        )
+      }
+      if (closed) return
+      emit.status('connecting', `Connecting to ${login.username ? login.username + '@' : ''}${target.host}:${target.port}${route.length > 1 ? ` through ${route.length - 1} jump host${route.length > 2 ? 's' : ''}` : ''}`)
+      conn.connect({ ...final.cfg, sock })
+    } catch (e) {
+      finish('error', (e as Error).message)
+    }
+  })()
+  return id
+}
+
+/**
+ * Connection settings for one SSH hop: key file, agent, saved or asked password,
+ * keyboard-interactive, and the host key check (trust on first use).
+ */
+function sshConfig(
+  hop: Hop,
+  opts: SshOptions,
+  ask: (prompt: string, echo: boolean) => Promise<string>,
+  emit: ReturnType<typeof emitter>,
+  isTarget: boolean
+) {
+  const { login } = hop
+  const password = login.password
+  const label = isTarget ? '' : `[${hop.name}] `
   const cfg: ConnectConfig = {
-    host: host.host,
-    port: host.port ?? 22,
+    host: hop.host,
+    port: hop.port,
     username: login.username,
     readyTimeout: Math.max(5, opts.timeoutSec) * 1000,
     keepaliveInterval: opts.keepaliveSec > 0 ? opts.keepaliveSec * 1000 : 0
   }
-  if (opts.legacySsh) cfg.algorithms = legacyAlgorithms()
-  const keyPath = login.keyPath && (host.auth === 'key' || login.saveTo?.kind === 'credential') ? login.keyPath : undefined
+  if (hop.legacySsh) cfg.algorithms = legacyAlgorithms()
+  const keyPath = login.keyPath && (hop.auth === 'key' || login.saveTo?.kind === 'credential') ? login.keyPath : undefined
   if (keyPath) {
     try {
       cfg.privateKey = readFileSync(keyPath.replace(/^~/, homedir()).replace(/%USERPROFILE%/i, homedir()))
       if (password) cfg.passphrase = password
     } catch (e) {
       emit.status('error', `Could not read key file ${keyPath}: ${(e as Error).message}`)
+      return undefined
     }
   }
-  if (host.auth === 'agent' || !host.auth) {
+  if (hop.auth === 'agent' || !hop.auth) {
     cfg.agent = process.platform === 'win32' ? '\\\\.\\pipe\\openssh-ssh-agent' : process.env.SSH_AUTH_SOCK
   }
   // Verify the server's host key (trust on first use, warn loudly if it changed).
-  const hostPort = `${host.host}:${cfg.port}`
+  const hostPort = `${hop.host}:${hop.port}`
   cfg.hostVerifier = ((key: Buffer, verify: (ok: boolean) => void) => {
     const state = checkHostKey(hostPort, key)
     if (state === 'match') return verify(true)
     const fp = fingerprint(key)
     const msg =
       state === 'new'
-        ? `The authenticity of host '${hostPort}' can't be established.\r\nKey fingerprint is ${fp}.\r\nTrust this host? (yes/no): `
-        : `WARNING: THE HOST KEY FOR '${hostPort}' HAS CHANGED.\r\nNew fingerprint is ${fp}. This could be an attack.\r\nType 'yes' to trust the new key anyway: `
+        ? `${label}The authenticity of host '${hostPort}' can't be established.\r\nKey fingerprint is ${fp}.\r\nTrust this host? (yes/no): `
+        : `${label}WARNING: THE HOST KEY FOR '${hostPort}' HAS CHANGED.\r\nNew fingerprint is ${fp}. This could be an attack.\r\nType 'yes' to trust the new key anyway: `
     ask(msg, true).then((a) => {
       const ok = a.trim().toLowerCase() === 'yes'
       if (ok) trustHostKey(hostPort, key)
@@ -217,8 +336,8 @@ export function openSsh(wc: WebContents, host: Host, login: SshLogin, opts: SshO
         return next({ type: 'password', username: user, password })
       }
       if (m === 'password' && allowed(methods, 'password')) {
-        const prompt = triedSaved ? 'The saved password was not accepted.\r\n' : ''
-        ask(`${prompt}${user}@${host.host}'s password: `, false).then((pw) => {
+        const prompt = triedSaved ? `${label}The saved password was not accepted.\r\n` : label
+        ask(`${prompt}${user}@${hop.host}'s password: `, false).then((pw) => {
           typedPassword = pw
           next({ type: 'password', username: user, password: pw })
         })
@@ -236,7 +355,7 @@ export function openSsh(wc: WebContents, host: Host, login: SshLogin, opts: SshO
             finish: (answers: string[]) => void
           ) => {
             const answers: string[] = []
-            for (const p of prompts) answers.push(await ask(p.prompt, p.echo ?? false))
+            for (const p of prompts) answers.push(await ask(label + p.prompt, p.echo ?? false))
             finish(answers)
           }
         })
@@ -244,28 +363,7 @@ export function openSsh(wc: WebContents, host: Host, login: SshLogin, opts: SshO
     return next(false)
   }) as unknown as ConnectConfig['authHandler']
 
-  conn.on('ready', () => {
-    if (typedPassword) opts.onTypedPassword?.(id, typedPassword, triedSaved)
-    typedPassword = undefined
-    conn.shell({ term: opts.terminalType || 'xterm-256color', cols, rows }, (err, s) => {
-      if (err) return emit.status('error', err.message)
-      stream = s
-      emit.status('connected')
-      s.on('data', (d: Buffer) => emit.data(codec.decode(d)))
-      s.stderr.on('data', (d: Buffer) => emit.data(codec.decode(d)))
-      s.on('close', () => conn.end())
-    })
-  })
-  conn.on('error', (e) => emit.status('error', explainSshError(e.message, !!opts.legacySsh)))
-  conn.on('close', () => {
-    emit.status('closed')
-    sessions.delete(id)
-    owners.delete(id)
-  })
-
-  emit.status('connecting', `Connecting to ${host.username ? host.username + '@' : ''}${host.host}:${cfg.port}`)
-  conn.connect(cfg)
-  return id
+  return { cfg, typed: () => ({ password: typedPassword, triedSaved }) }
 }
 
 /**
@@ -495,6 +593,13 @@ export const sessionOps = {
     for (const id of [...logs.keys()]) stopLog(id, 'KiriXterm closed')
   },
   exists: (id: string) => sessions.has(id),
+  note: (id: string, text: string) => owners.get(id)?.say?.(text),
+  /** Listen to a session's output and status from the main process. */
+  watch: (id: string, w: { data?: (d: string) => void; status?: (s: SessionStatus) => void }) => {
+    const o = owners.get(id)
+    o?.watchers.add(w)
+    return () => o?.watchers.delete(w)
+  },
   /** The window a session currently reports to. */
   ownerOf: (id: string) => owners.get(id)?.wc,
   /** Stop sending to the current window; output is held until adopt(). */
