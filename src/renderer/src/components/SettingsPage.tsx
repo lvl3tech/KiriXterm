@@ -1,17 +1,20 @@
-import { Bot, FolderTree, Info, KeyRound, Monitor, Palette, Plus, RotateCcw, Search, Server, Trash2, X } from 'lucide-react'
+import { Bot, FileText, FolderOpen, FolderTree, Highlighter, Info, KeyRound, Monitor, Palette, Plus, RotateCcw, Search, Server, Trash2, X } from 'lucide-react'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { CLI_AGENTS, type AiProvider } from '@shared/ai'
+import { compileRules, highlightText, HIGHLIGHT_SETS, rulesFor, type HighlightColor, type HighlightRule } from '@shared/highlight'
 import type { Credential, Settings, ShellProfile, TrashEntry } from '@shared/types'
 import { AiProviders } from './AiProviders'
 import { errText } from './ui'
 
-export type SettingsSection = 'appearance' | 'hosts' | 'terminal' | 'connections' | 'credentials' | 'ai' | 'trash' | 'about'
+export type SettingsSection = 'appearance' | 'hosts' | 'terminal' | 'connections' | 'logging' | 'highlighting' | 'credentials' | 'ai' | 'trash' | 'about'
 
 const SECTIONS: { id: SettingsSection; label: string; icon: ReactNode }[] = [
   { id: 'appearance', label: 'Appearance', icon: <Palette size={15} /> },
   { id: 'hosts', label: 'Hosts & folders', icon: <FolderTree size={15} /> },
   { id: 'terminal', label: 'Terminal', icon: <Monitor size={15} /> },
   { id: 'connections', label: 'Connections', icon: <Server size={15} /> },
+  { id: 'logging', label: 'Session logs', icon: <FileText size={15} /> },
+  { id: 'highlighting', label: 'Highlighting', icon: <Highlighter size={15} /> },
   { id: 'credentials', label: 'Credentials', icon: <KeyRound size={15} /> },
   { id: 'ai', label: 'AI & Integrations', icon: <Bot size={15} /> },
   { id: 'trash', label: 'Recently deleted', icon: <Trash2 size={15} /> },
@@ -160,6 +163,49 @@ export function SettingsPage(p: Props) {
     { section: 'connections', label: 'Character set', keywords: 'encoding latin-1 utf-8 charset', control: seg('encoding', [['utf-8', 'UTF-8'], ['latin1', 'Latin-1'], ['windows-1252', 'Windows-1252']]) },
     { section: 'connections', label: 'Backspace key sends', hint: 'Some devices erase with ^H instead of DEL.', keywords: 'delete ctrl-h erase', control: seg('backspace', [['del', 'DEL (^?)'], ['ctrl-h', 'Ctrl+H (^H)']]) },
 
+    // Logging
+    { section: 'logging', label: 'Log every session automatically', hint: 'Starts a log file when a host connects. You can also turn this on for one host or folder, or log one tab with Ctrl+Shift+L.', keywords: 'record capture transcript', control: toggle('logAuto') },
+    {
+      section: 'logging',
+      label: 'Log folder',
+      hint: 'Empty uses Documents\\KiriXterm\\Logs. %USERPROFILE% and other variables work. Hosts and folders can have their own.',
+      keywords: 'path directory',
+      control: (
+        <span className="num">
+          {text('logDir', 'Documents\\KiriXterm\\Logs')}
+          <button className="btn" title="Open the log folder" onClick={() => window.kiri.session.showLog()}>
+            <FolderOpen size={13} />
+          </button>
+        </span>
+      )
+    },
+    { section: 'logging', label: 'File name', hint: 'Inside the log folder. {host} {address} {folder} {protocol} {date} {time}. A / makes a subfolder.', keywords: 'pattern template', control: text('logFileName', '{folder}/{host}_{date}_{time}.log') },
+    { section: 'logging', label: 'Timestamp every line', keywords: 'time date', control: toggle('logTimestamps') },
+    { section: 'logging', label: 'Keep raw output', hint: 'Keeps color and cursor codes, for replaying with cat. Off writes clean text.', keywords: 'ansi escape codes', control: toggle('logRaw') },
+
+    // Highlighting
+    { section: 'highlighting', label: 'Highlight keywords in output', hint: 'Colors port states, errors and addresses as they arrive. Hosts and folders can pick their own rule sets.', keywords: 'color keyword', control: toggle('highlight') },
+    ...HIGHLIGHT_SETS.map(
+      (hs): Row => ({
+        section: 'highlighting',
+        label: hs.name,
+        hint: hs.description,
+        keywords: 'rule set ' + hs.id,
+        control: (
+          <label className="switch">
+            <input
+              type="checkbox"
+              checked={s.highlightSets.includes(hs.id)}
+              onChange={(e) =>
+                set({ highlightSets: e.target.checked ? HIGHLIGHT_SETS.map((x) => x.id).filter((id) => id === hs.id || s.highlightSets.includes(id)) : s.highlightSets.filter((id) => id !== hs.id) })
+              }
+            />
+            <span />
+          </label>
+        )
+      })
+    ),
+
     // AI
     { section: 'ai', label: 'Terminal lines sent as context', hint: 'When “Include terminal output” is ticked in the AI chat. A selection is sent instead when there is one.', keywords: 'privacy context', control: num('aiContextLines', 10, 500, 10, 'lines') }
   ]
@@ -227,6 +273,7 @@ export function SettingsPage(p: Props) {
         ) : (
           <>
             {shown.length > 0 && <div className="set-group">{renderRows(shown)}</div>}
+            {p.section === 'highlighting' && <CustomHighlights settings={s} onChange={set} />}
             {p.section === 'credentials' && <Credentials credentials={p.credentials} onChanged={p.onCredentialsChanged} onDelete={p.onDeleteCredential} />}
             {p.section === 'ai' && <AgentTabs settings={s} onChange={set} />}
             {p.section === 'ai' && <AiProviders providers={p.providers} onChange={p.onProvidersChanged} onRemove={p.onRemoveProvider} />}
@@ -526,5 +573,104 @@ function AgentTabs({ settings, onChange }: { settings: Settings; onChange: (p: P
         </button>
       </form>
     </div>
+  )
+}
+
+const COLORS: { id: HighlightColor; label: string; css: string }[] = [
+  { id: 'red', label: 'Red', css: '#ff453a' },
+  { id: 'yellow', label: 'Yellow', css: '#ffd60a' },
+  { id: 'green', label: 'Green', css: '#30d158' },
+  { id: 'cyan', label: 'Cyan', css: '#64d2ff' },
+  { id: 'blue', label: 'Blue', css: '#0a84ff' },
+  { id: 'magenta', label: 'Magenta', css: '#ff5ac8' }
+]
+
+const SAMPLE = [
+  'I 12/17/26 09:58:02 00076 ports: port 1/1/12 is now on-line',
+  'W 12/17/26 10:02:11 00077 ports: port 1/1/14 is now off-line',
+  'E 12/17/26 10:02:13 00329 FFI: port 1/1/14-Excessive broadcasts. See help.',
+  '%LINEPROTO-5-UPDOWN: Line protocol on Interface Gi1/0/3, changed state to down',
+  '%SYS-2-MALLOCFAIL: Memory allocation of 65536 bytes failed',
+  'Gi1/0/7 is administratively down, line protocol is down',
+  'Te1/1/1  uplink-core  connected  trunk  full  10G',
+  'Vlan10 10.20.30.1  aabbcc-ddeeff  0011.2233.4455  established',
+  'vlan 210 name SITE-A-USERS  ok'
+]
+
+/** Renders the SGR codes highlightText emits as spans, for the preview. */
+function ansiToSpans(line: string): ReactNode[] {
+  const out: ReactNode[] = []
+  const re = /\x1b\[(1;)?3(\d)m([\s\S]*?)\x1b\[22;39m/g
+  const css: Record<string, string> = { '1': '#ff453a', '2': '#30d158', '3': '#ffd60a', '4': '#0a84ff', '5': '#ff5ac8', '6': '#64d2ff' }
+  let last = 0
+  let m: RegExpExecArray | null
+  while ((m = re.exec(line))) {
+    out.push(line.slice(last, m.index))
+    out.push(
+      <span key={m.index} style={{ color: css[m[2]], fontWeight: m[1] ? 700 : undefined }}>
+        {m[3]}
+      </span>
+    )
+    last = m.index + m[0].length
+  }
+  out.push(line.slice(last))
+  return out
+}
+
+function CustomHighlights({ settings: s, onChange }: { settings: Settings; onChange: (p: Partial<Settings>) => void }) {
+  const rules = s.customHighlights
+  const put = (i: number, patch: Partial<HighlightRule>) => onChange({ customHighlights: rules.map((r, j) => (j === i ? { ...r, ...patch } : r)) })
+  const [sample, setSample] = useState(SAMPLE.join('\n'))
+  const compiled = useMemo(() => (s.highlight ? compileRules(rulesFor(s.highlightSets, rules)) : undefined), [s.highlight, s.highlightSets, rules])
+  const bad = (r: HighlightRule) => {
+    if (!r.regex) return false
+    try {
+      new RegExp(r.text)
+      return false
+    } catch {
+      return true
+    }
+  }
+  return (
+    <>
+      <div className="set-group">
+        <div className="set-group-title">Your words</div>
+        <p className="hint" style={{ margin: '0 0 10px' }}>
+          Checked before the built-in sets, so your color wins. For example a VLAN name, a site code or a customer’s hostname prefix.
+        </p>
+        {rules.map((r, i) => (
+          <div key={i} className="rule-row">
+            <input value={r.text} placeholder={r.regex ? 'Regular expression' : 'Word or phrase'} onChange={(e) => put(i, { text: e.target.value })} style={bad(r) ? { borderColor: '#ff453a' } : undefined} title={bad(r) ? 'This regular expression is not valid and is skipped.' : undefined} />
+            <select value={r.color} onChange={(e) => put(i, { color: e.target.value as HighlightColor })}>
+              {COLORS.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.label}
+                </option>
+              ))}
+            </select>
+            <label className="check" title="Treat the text as a regular expression">
+              <input type="checkbox" checked={!!r.regex} onChange={(e) => put(i, { regex: e.target.checked })} /> Regex
+            </label>
+            <label className="check">
+              <input type="checkbox" checked={!!r.caseSensitive} onChange={(e) => put(i, { caseSensitive: e.target.checked })} /> Match case
+            </label>
+            <label className="check">
+              <input type="checkbox" checked={!!r.bold} onChange={(e) => put(i, { bold: e.target.checked })} /> Bold
+            </label>
+            <button className="icon-btn" title="Remove" onClick={() => onChange({ customHighlights: rules.filter((_, j) => j !== i) })}>
+              <X size={14} />
+            </button>
+          </div>
+        ))}
+        <button className="btn" onClick={() => onChange({ customHighlights: [...rules, { text: '', color: 'magenta' }] })}>
+          <Plus size={13} /> Add a word
+        </button>
+      </div>
+      <div className="set-group">
+        <div className="set-group-title">Preview</div>
+        <pre className="hl-preview">{sample.split('\n').map((l, i) => <div key={i}>{ansiToSpans(highlightText(l, compiled))}</div>)}</pre>
+        <textarea className="hl-sample" rows={3} value={sample} onChange={(e) => setSample(e.target.value)} placeholder="Paste some output to try the rules on" spellCheck={false} />
+      </div>
+    </>
   )
 }
