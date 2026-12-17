@@ -55,6 +55,8 @@ export interface Host {
   tags?: string[]
   /** Which app this was imported from, if any. */
   source?: ImportSource
+  /** Import only: the shared credential named in a KiriXterm export. Not kept on stored hosts. */
+  credentialName?: string
 }
 
 /** A folder in the host tree. Folders nest through parentId. */
@@ -97,13 +99,21 @@ export interface FolderStats {
   folders: number
 }
 
-export type ImportSource = 'putty' | 'mobaxterm' | 'tabby' | 'openssh' | 'winscp' | 'securecrt' | 'termius'
+export type ImportSource = 'putty' | 'mobaxterm' | 'tabby' | 'openssh' | 'winscp' | 'securecrt' | 'termius' | 'kirixterm'
+
+/** What to export: one host, a folder with everything under it, or every host. */
+export type ExportScope = { kind: 'all' } | { kind: 'folder'; id: string } | { kind: 'host'; id: string }
+export type ExportFormat = 'kirixterm' | 'mobaxterm' | 'openssh' | 'csv'
 
 /** What an importer returns: hosts without ids, plus anything it could not convert. */
 export interface ImportResult {
   source: ImportSource
   hosts: Omit<Host, 'id'>[]
   skipped: { name: string; reason: string }[]
+  /** KiriXterm files: the file holds passwords behind a passphrase. */
+  hasSecrets?: boolean
+  /** KiriXterm files: the passphrase was given and the passwords will be imported. */
+  unlocked?: boolean
 }
 
 export interface ShellProfile {
@@ -228,9 +238,17 @@ export interface KiriApi {
   }
   import: {
     detect(): Promise<{ source: ImportSource; label: string; available: boolean; path?: string }[]>
-    run(source: ImportSource, filePath?: string): Promise<ImportResult>
+    run(source: ImportSource, filePath?: string, passphrase?: string): Promise<ImportResult>
     pickFile(): Promise<string | undefined>
-    commit(hosts: Omit<Host, 'id'>[]): Promise<number>
+    /** indexes: positions in the last run's hosts, so saved passwords in a KiriXterm file follow their host. */
+    commit(hosts: Omit<Host, 'id'>[], indexes?: number[]): Promise<number>
+  }
+  export: {
+    /** How many hosts a scope holds and how many have a saved password (theirs or their credential's). */
+    preview(scope: ExportScope): Promise<{ label: string; hosts: number; withPasswords: number }>
+    /** Asks where to save, writes the file and returns its path (undefined if cancelled). */
+    run(scope: ExportScope, format: ExportFormat, passphrase?: string): Promise<{ path: string; count: number; skipped: string[] } | undefined>
+    reveal(path: string): void
   }
   session: {
     open(hostId: string, cols: number, rows: number): Promise<string>

@@ -13,11 +13,12 @@ import {
   Play,
   Plus,
   Search,
+  Share,
   Star,
   Trash2
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react'
-import type { Folder, Host, Settings, ShellProfile } from '@shared/types'
+import type { ExportScope, Folder, Host, Settings, ShellProfile } from '@shared/types'
 import { buildTree, countHosts, pathTo, ROOT, type Tree } from '../tree'
 import { ContextMenu, type MenuItem } from './ui'
 
@@ -43,6 +44,7 @@ interface Props {
   onMoveHost: (id: string, folderId?: string, beforeId?: string) => void
   onMoveFolder: (id: string, parentId?: string, beforeId?: string) => void
   onImport: () => void
+  onExport: (scope: ExportScope) => void
 }
 
 const PALETTE = ['#ff8fa3', '#ffc46b', '#7ee2a8', '#6fc3ff', '#b9a6ff', '#ff9f6b', '#5fe0d0', '#f39ce6']
@@ -190,6 +192,7 @@ export function Sidebar(p: Props) {
     { label: 'New folder inside', icon: <FolderPlus size={14} />, run: () => p.onEditFolder(undefined, f.id) },
     null,
     { label: 'Rename, color and defaults…', icon: <Pencil size={14} />, run: () => p.onEditFolder(f) },
+    { label: 'Export folder…', icon: <Share size={14} />, run: () => p.onExport({ kind: 'folder', id: f.id }) },
     null,
     { label: 'Delete folder…', icon: <Trash2 size={14} />, danger: true, run: () => p.onDeleteFolder(f) }
   ]
@@ -198,6 +201,7 @@ export function Sidebar(p: Props) {
     { label: 'Edit…', icon: <Pencil size={14} />, run: () => p.onEditHost(h) },
     { label: 'Duplicate', icon: <Copy size={14} />, run: () => p.onDuplicateHost(h) },
     { label: h.favorite ? 'Remove from favorites' : 'Add to favorites', icon: <Star size={14} />, run: () => p.onToggleFavorite(h) },
+    { label: 'Export…', icon: <Share size={14} />, run: () => p.onExport({ kind: 'host', id: h.id }) },
     null,
     { label: 'Delete…', icon: <Trash2 size={14} />, danger: true, run: () => p.onDeleteHost(h) }
   ]
@@ -385,6 +389,9 @@ export function Sidebar(p: Props) {
           <span className="title-actions">
             <button title="New folder" onClick={() => p.onEditFolder(undefined, undefined)}>
               <FolderPlus size={13} />
+            </button>
+            <button title="Export hosts (all, or right-click a folder or host)" onClick={() => p.onExport({ kind: 'all' })}>
+              <Share size={13} />
             </button>
             <button title="Collapse all folders" onClick={() => setOpen(new Set(activePath))}>
               <ChevronsDownUp size={13} />

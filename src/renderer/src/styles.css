@@ -406,3 +406,7 @@ body.resizing-x .xterm, body.resizing-y .xterm { pointer-events: none; }
 .detached-error { color: var(--bad); font-size: 12px; }
 .detached .btn.small { display: inline-flex; align-items: center; gap: 6px; }
 .tab.dragging { opacity: 0.5; }
+.path-box { font-family: var(--mono, ui-monospace, monospace); font-size: 12px; word-break: break-all; user-select: text; }
+.choice .hint { font-size: 11.5px; }
+.unlock-row { display: flex; align-items: flex-end; gap: 8px; }
+.unlock-row label { flex: 1; }

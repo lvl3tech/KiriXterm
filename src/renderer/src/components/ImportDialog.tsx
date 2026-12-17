@@ -10,6 +10,9 @@ export function ImportDialog({ onClose, onImported }: { onClose: () => void; onI
   const [picked, setPicked] = useState<Set<number>>(new Set())
   const [busy, setBusy] = useState<string>()
   const [error, setError] = useState<string>()
+  const [file, setFile] = useState<string>()
+  const [pass, setPass] = useState('')
+  const [unlocking, setUnlocking] = useState(false)
 
   useEffect(() => {
     window.kiri.import.detect().then(setSources)
@@ -17,11 +20,13 @@ export function ImportDialog({ onClose, onImported }: { onClose: () => void; onI
 
   async function load(src: ImportSource, fromFile: boolean) {
     setError(undefined)
-    const file = fromFile ? await window.kiri.import.pickFile() : undefined
-    if (fromFile && !file) return
+    const f = fromFile ? await window.kiri.import.pickFile() : undefined
+    if (fromFile && !f) return
     setBusy(src)
     try {
-      const r = await window.kiri.import.run(src, file)
+      const r = await window.kiri.import.run(src, f)
+      setFile(f)
+      setPass('')
       setResult(r)
       setPicked(new Set(r.hosts.map((_, i) => i)))
     } catch (e) {
@@ -31,9 +36,28 @@ export function ImportDialog({ onClose, onImported }: { onClose: () => void; onI
     }
   }
 
+  /** KiriXterm files: re-read with the passphrase so their saved passwords come along. */
+  async function unlock() {
+    if (!file) return
+    setError(undefined)
+    setUnlocking(true)
+    try {
+      const r = await window.kiri.import.run('kirixterm', file, pass)
+      setResult(r)
+    } catch (e) {
+      setError((e as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''))
+    } finally {
+      setUnlocking(false)
+    }
+  }
+
   async function commit() {
     if (!result) return
-    const n = await window.kiri.import.commit(result.hosts.filter((_, i) => picked.has(i)))
+    const indexes = result.hosts.map((_, i) => i).filter((i) => picked.has(i))
+    const n = await window.kiri.import.commit(
+      indexes.map((i) => result.hosts[i]),
+      indexes
+    )
     onImported(n)
   }
 
@@ -52,7 +76,9 @@ export function ImportDialog({ onClose, onImported }: { onClose: () => void; onI
                     <div className="row-name">
                       {s.label} {s.available && <CheckCircle2 size={13} className="ok" />}
                     </div>
-                    <div className="row-sub">{s.available ? s.path : 'Not found on this PC'}</div>
+                    <div className="row-sub">
+                      {s.source === 'kirixterm' ? 'A file exported from KiriXterm' : s.available ? s.path : 'Not found on this PC'}
+                    </div>
                   </div>
                   <span className="spacer" />
                   {busy === s.source ? (
@@ -62,9 +88,11 @@ export function ImportDialog({ onClose, onImported }: { onClose: () => void; onI
                       <button className="btn" title="Pick an exported file" onClick={() => load(s.source, true)}>
                         <FileUp size={14} /> File…
                       </button>
-                      <button className="btn primary" disabled={!s.available} onClick={() => load(s.source, false)}>
-                        Import
-                      </button>
+                      {s.source !== 'kirixterm' && (
+                        <button className="btn primary" disabled={!s.available} onClick={() => load(s.source, false)}>
+                          Import
+                        </button>
+                      )}
                     </>
                   )}
                 </div>
@@ -117,7 +145,28 @@ export function ImportDialog({ onClose, onImported }: { onClose: () => void; onI
                 </div>
               ))}
             </div>
-            <p className="hint">Saved passwords are not imported. You'll be asked on first connect.</p>
+            {result.hasSecrets && !result.unlocked && (
+              <div className="unlock-row">
+                <label>
+                  This file has saved passwords. Enter its passphrase to import them too.
+                  <input
+                    type="password"
+                    value={pass}
+                    onChange={(e) => setPass(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Enter' && pass && unlock()}
+                  />
+                </label>
+                <button className="btn" disabled={!pass || unlocking} onClick={unlock}>
+                  {unlocking ? <Loader2 size={14} className="spin" /> : null} Unlock
+                </button>
+              </div>
+            )}
+            {error && <div className="error">{error}</div>}
+            <p className="hint">
+              {result.unlocked
+                ? 'Saved passwords will be imported and stored encrypted on this PC.'
+                : "Saved passwords are not imported. You'll be asked on first connect."}
+            </p>
             <div className="modal-actions">
               <button className="btn ghost" onClick={() => setResult(undefined)}>
                 Back

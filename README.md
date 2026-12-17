@@ -23,6 +23,9 @@ Windows window buttons (with Snap Layouts). It also imports your saved sessions 
 - **Import** from PuTTY/KiTTY (registry or `.reg`), MobaXterm (`MobaXterm.ini` / `.mxtsessions`), Tabby (`config.yaml`),
   OpenSSH (`~/.ssh/config`, with `Include`), WinSCP (`WinSCP.ini` or registry) and SecureCRT (session folder).
   You preview and tick what to import; duplicates are skipped; nothing in the other app is changed.
+- **Export**: right-click a host or folder › Export, or use the export button above the host list for everything. Formats:
+  a KiriXterm file (re-imports with folders and shared credentials; saved passwords only if you choose to include them,
+  encrypted with a passphrase you pick), MobaXterm `.mxtsessions`, OpenSSH config, or CSV.
 - **AI sidebar** (`Ctrl+Shift+A`):
   - Chat with Anthropic (Claude) or any OpenAI-compatible provider: OpenAI, OpenRouter, DeepSeek, Kimi, GLM, Qwen (Alibaba), Groq,
     Mistral, Ollama, LM Studio, or a custom URL. Connecting is one card: paste a key, KiriXterm tests it and lists the models.
