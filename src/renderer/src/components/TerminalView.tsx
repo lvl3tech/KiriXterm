@@ -7,7 +7,9 @@ import { ChevronDown, ChevronUp, KeyRound, X } from 'lucide-react'
 import { compileRules, makeHighlighter, rulesFor } from '@shared/highlight'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { TERMINAL_OPTION_KEYS, type HostOptions, type SaveOffer, type SessionStatus, type Settings, type TabKind } from '@shared/types'
-import { handedOff, terminals } from '../terminals'
+import { handedOff, mirror, terminals } from '../terminals'
+import { toKeystrokes } from '@shared/snippets'
+import { actionFor, keyCapture } from '@shared/shortcuts'
 import { darkTerm, lightTerm } from '../theme'
 import { errText } from './ui'
 
@@ -36,11 +38,17 @@ interface Props {
   onSize?: (tabId: string, cols: number, rows: number) => void
   /** The session log's path while it records, undefined when it stops. */
   onLog?: (tabId: string, path: string | undefined) => void
+  /** Ctrl+Shift+S: pick a snippet to run in this tab. */
+  onSnippets?: (tabId: string) => void
+  /** Shown under the terminal, e.g. the button bar. */
+  footer?: ReactNode
   /** Pane header shown in split view. */
   header?: ReactNode
 }
 
-export function TerminalView({ tab, active, focused, slot, dark, settings, onStatus, onFocus, onSize, onLog, header }: Props) {
+export function TerminalView({ tab, active, focused, slot, dark, settings, onStatus, onFocus, onSize, onLog, onSnippets, header, footer }: Props) {
+  const onSnippetsRef = useRef(onSnippets)
+  onSnippetsRef.current = onSnippets
   const el = useRef<HTMLDivElement>(null)
   const fitRef = useRef<FitAddon>(undefined)
   const termRef = useRef<Terminal>(undefined)
@@ -69,6 +77,7 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
   )
   const highlighter = useRef<ReturnType<typeof makeHighlighter>>(undefined)
   const writeOut = useRef<(s: string) => void>(() => {})
+  const pasteNowRef = useRef<(s: string) => void>(() => {})
   const flash = (text: string) => {
     setNotice(text)
     clearTimeout(noticeTimer.current)
@@ -109,6 +118,7 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
       serialize: () => serializer.serialize({ scrollback: Math.min(settingsRef.current.scrollback, 5000) })
     }
     terminals.set(tab.id, entry)
+    entry.openSnippets = () => onSnippetsRef.current?.(tab.id)
 
     if (tab.kind === 'host')
       window.kiri.hosts
@@ -164,7 +174,25 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
     const paste = (text: string) => {
       if (!text) return
       if (settingsRef.current.multilinePasteWarning && !prompt && /\r?\n./.test(text.replace(/\r?\n$/, ''))) setPasteAsk(text)
-      else term.paste(text)
+      else pasteNow(text)
+    }
+    /** Pastes, line by line with pauses when the host asks for paste pacing. */
+    const pasteNow = (text: string) => {
+      const { pasteLineDelayMs: l, pasteCharDelayMs: c } = settingsRef.current
+      if (tab.kind === 'host' && sessionId && !prompt && (l > 0 || c > 0)) {
+        void h.session.sendText(sessionId, toKeystrokes(text)).catch((e: Error) => flash(errText(e)))
+        mirrorOut(toKeystrokes(text))
+      } else term.paste(text)
+    }
+    pasteNowRef.current = pasteNow
+    /** Live mirror: what is typed here also goes to the other mirrored tabs. */
+    const mirrorOut = (d: string) => {
+      if (!mirror.on || !mirror.targets.has(tab.id)) return
+      for (const id of mirror.targets) {
+        if (id === tab.id) continue
+        const sid = terminals.get(id)?.sessionId
+        if (sid) h.session.write(sid, d)
+      }
     }
     entry.paste = paste
     const onPaste = (e: ClipboardEvent) => {
@@ -230,6 +258,7 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
         return
       }
       h.session.write(sessionId, d)
+      mirrorOut(d)
     })
 
     const { cols, rows } = term
@@ -311,29 +340,20 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
     }
     entry.openFind = openFind
     term.attachCustomKeyEventHandler((ev) => {
-      if (ev.type !== 'keydown' || !ev.ctrlKey || !ev.shiftKey || ev.altKey) return true
-      const k = ev.key.toLowerCase()
-      if (k === 'e' && tab.kind === 'host') {
-        ev.preventDefault()
-        entry.sendEnable?.()
-        return false
+      if (ev.type !== 'keydown' || keyCapture.active) return true
+      const act = actionFor(ev, settingsRef.current.shortcuts, 'terminal')
+      const run: Record<string, (() => void) | undefined> = {
+        enable: tab.kind === 'host' ? entry.sendEnable : undefined,
+        break: tab.kind === 'host' ? entry.sendBreak : undefined,
+        log: entry.toggleLog,
+        find: openFind,
+        snippets: entry.openSnippets
       }
-      if (k === 'h') {
-        ev.preventDefault()
-        openFind()
-        return false
-      }
-      if (k === 'l') {
-        ev.preventDefault()
-        entry.toggleLog?.()
-        return false
-      }
-      if (k === 'b' && tab.kind === 'host') {
-        ev.preventDefault()
-        entry.sendBreak?.()
-        return false
-      }
-      return true
+      const fn = act ? run[act] : undefined
+      if (!fn) return true
+      ev.preventDefault()
+      fn()
+      return false
     })
 
     onSize?.(tab.id, term.cols, term.rows)
@@ -518,7 +538,7 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
           <button
             className="btn small primary"
             onClick={() => {
-              termRef.current?.paste(pasteAsk)
+              pasteNowRef.current(pasteAsk)
               setPasteAsk(undefined)
               termRef.current?.focus()
             }}
@@ -537,6 +557,7 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
         </div>
       )}
       <div className={'terminal' + (bell ? ' bell' : '')} ref={el} />
+      {footer}
     </div>
   )
 }

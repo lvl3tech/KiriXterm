@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto'
 import { cancelChat, startChat } from './ai'
 import { detectLocal, envKeys, listModels } from './aiModels'
 import { detectSources, runImport } from './importers'
-import { listSerialPorts, openLocal, openSerial, openSsh, openTelnet, sessionOps, sftpOps, type SshLogin } from './sessions'
+import { listSerialPorts, openLocal, openSerial, openSsh, openTelnet, sendPaced, sessionOps, sftpOps, type SshLogin } from './sessions'
 import { basename as baseName } from 'node:path'
 import { detectShells } from './shells'
 import { store } from './store'
@@ -284,6 +284,17 @@ function registerIpc() {
         /* nothing to show */
       }
     }
+  })
+  ipcMain.handle('session:sendText', async (e, id: string, text: string) => {
+    if (sessionOps.ownerOf(id) !== e.sender) throw new Error('That tab is not in this window.')
+    if (typeof text !== 'string') return
+    const hostId = sessionOps.hostOf(id)
+    const host = hostId ? store.getHost(hostId) : undefined
+    const pace = host ? store.effectiveOptions(host) : store.getSettings()
+    const lineMs = Math.min(5000, Math.max(0, Number(pace.pasteLineDelayMs) || 0))
+    const charMs = Math.min(1000, Math.max(0, Number(pace.pasteCharDelayMs) || 0))
+    if (!lineMs && !charMs) sessionOps.write(id, text)
+    else await sendPaced(id, text, lineMs, charMs)
   })
   ipcMain.handle('session:sendBreak', (e, id: string) => {
     if (sessionOps.ownerOf(id) !== e.sender) throw new Error('That tab is not in this window.')

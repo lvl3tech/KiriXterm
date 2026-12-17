@@ -58,7 +58,8 @@ const api: KiriApi = {
     setLogging: (id, on, title) => ipcRenderer.invoke('session:setLogging', id, on, title),
     logState: (id) => ipcRenderer.invoke('session:logState', id),
     onLog: (cb) => on('session:log', cb),
-    showLog: (path) => ipcRenderer.send('session:showLog', path)
+    showLog: (path) => ipcRenderer.send('session:showLog', path),
+    sendText: (id, text) => ipcRenderer.invoke('session:sendText', id, text)
   },
   sftp: {
     list: (id, dir) => ipcRenderer.invoke('sftp:list', id, dir),

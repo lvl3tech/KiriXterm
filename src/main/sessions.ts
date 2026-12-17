@@ -437,6 +437,36 @@ function serialHint(path: string, message: string) {
   return `Could not open ${path}: ${message}`
 }
 
+/** Paced sends in progress, one queue per session so two sends never interleave. */
+const sendQueues = new Map<string, Promise<void>>()
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+/**
+ * Types text into a session, pausing after each line and/or character. For console servers and older
+ * switches that drop characters when a whole config block is pasted at once.
+ */
+export function sendPaced(id: string, text: string, lineMs: number, charMs: number): Promise<void> {
+  const run = async () => {
+    const lines = text.match(/[^\r]*\r|[^\r]+$/g) ?? []
+    for (let i = 0; i < lines.length; i++) {
+      if (!sessions.has(id)) return
+      if (charMs > 0)
+        for (const ch of lines[i]) {
+          if (!sessions.has(id)) return
+          sessions.get(id)!.write(ch)
+          await sleep(charMs)
+        }
+      else sessions.get(id)!.write(lines[i])
+      if (lineMs > 0 && i < lines.length - 1) await sleep(lineMs)
+    }
+  }
+  const prev = sendQueues.get(id) ?? Promise.resolve()
+  const next = prev.then(run, run)
+  sendQueues.set(id, next)
+  void next.finally(() => sendQueues.get(id) === next && sendQueues.delete(id))
+  return next
+}
+
 export const sessionOps = {
   write: (id: string, d: string) => sessions.get(id)?.write(d),
   resize: (id: string, c: number, r: number) => sessions.get(id)?.resize(c, r),
