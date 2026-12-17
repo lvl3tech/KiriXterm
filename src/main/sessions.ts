@@ -8,6 +8,7 @@ import { createConnection } from 'node:net'
 import { DEFAULT_SERIAL, type Encoding, type Host, type RemoteEntry, type SessionStatus, type ShellProfile } from '@shared/types'
 import { makeAutoLogin } from './autologin'
 import { makeCodec } from './codec'
+import { SessionLog, type LogOptions } from './sessionLog'
 import { checkHostKey, fingerprint, trustHostKey } from './knownHosts'
 import { TelnetProtocol } from './telnet'
 
@@ -40,6 +41,16 @@ interface Owner {
   message?: string
 }
 const owners = new Map<string, Owner>()
+const logs = new Map<string, SessionLog>()
+
+function stopLog(id: string, reason?: string) {
+  const log = logs.get(id)
+  if (!log) return
+  logs.delete(id)
+  log.close(reason)
+  const wc = owners.get(id)?.wc
+  if (wc && !wc.isDestroyed()) wc.send('session:log', id, undefined)
+}
 
 function emitter(wc: WebContents, id: string) {
   const o: Owner = { wc, wcId: wc.id, held: [], status: 'connecting' }
@@ -48,11 +59,16 @@ function emitter(wc: WebContents, id: string) {
     if (o.wc && !o.wc.isDestroyed()) o.wc.send(channel, id, ...args)
   }
   return {
-    data: (d: string) => (o.wc ? send('session:data', d) : o.held.push(d)),
+    data: (d: string) => {
+      logs.get(id)?.write(d)
+      if (o.wc) send('session:data', d)
+      else o.held.push(d)
+    },
     status: (s: SessionStatus, m?: string) => {
       o.status = s
       o.message = m
       send('session:status', s, m)
+      if (s === 'closed') stopLog(id, m ? `closed: ${m}` : 'closed')
     },
     prompt: (p: string, echo: boolean) => (o.wc ? send('session:prompt', p, echo) : o.held.push('\r\n' + p))
   }
@@ -427,12 +443,27 @@ export const sessionOps = {
   close: (id: string) => sessions.get(id)?.close(),
   answer: (id: string, t: string) => sessions.get(id)?.answer?.(t),
   hostOf: (id: string) => sessions.get(id)?.hostId,
+  /** Starts a log for a live session (stopping any log it already has). */
+  startLog: (id: string, path: string, opts: LogOptions, header: string) => {
+    if (!sessions.has(id)) throw new Error('That session has already ended.')
+    stopLog(id)
+    const log = new SessionLog(path, opts, header)
+    logs.set(id, log)
+    const wc = owners.get(id)?.wc
+    if (wc && !wc.isDestroyed()) wc.send('session:log', id, path)
+    return path
+  },
+  stopLog: (id: string) => stopLog(id),
+  logPath: (id: string) => logs.get(id)?.path,
   sendBreak: async (id: string) => {
     const s = sessions.get(id)
     if (!s?.sendBreak) throw new Error('Break is only available on serial connections.')
     await s.sendBreak()
   },
-  closeAll: () => sessions.forEach((s) => s.close()),
+  closeAll: () => {
+    sessions.forEach((s) => s.close())
+    for (const id of [...logs.keys()]) stopLog(id, 'KiriXterm closed')
+  },
   exists: (id: string) => sessions.has(id),
   /** The window a session currently reports to. */
   ownerOf: (id: string) => owners.get(id)?.wc,

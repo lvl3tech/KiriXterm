@@ -1,9 +1,11 @@
 import { FitAddon } from '@xterm/addon-fit'
+import { SearchAddon } from '@xterm/addon-search'
 import { SerializeAddon } from '@xterm/addon-serialize'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { Terminal } from '@xterm/xterm'
-import { KeyRound } from 'lucide-react'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { ChevronDown, ChevronUp, KeyRound, X } from 'lucide-react'
+import { compileRules, makeHighlighter, rulesFor } from '@shared/highlight'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { TERMINAL_OPTION_KEYS, type HostOptions, type SaveOffer, type SessionStatus, type Settings, type TabKind } from '@shared/types'
 import { handedOff, terminals } from '../terminals'
 import { darkTerm, lightTerm } from '../theme'
@@ -32,11 +34,13 @@ interface Props {
   onStatus: (tabId: string, status: SessionStatus) => void
   onFocus?: (tabId: string) => void
   onSize?: (tabId: string, cols: number, rows: number) => void
+  /** The session log's path while it records, undefined when it stops. */
+  onLog?: (tabId: string, path: string | undefined) => void
   /** Pane header shown in split view. */
   header?: ReactNode
 }
 
-export function TerminalView({ tab, active, focused, slot, dark, settings, onStatus, onFocus, onSize, header }: Props) {
+export function TerminalView({ tab, active, focused, slot, dark, settings, onStatus, onFocus, onSize, onLog, header }: Props) {
   const el = useRef<HTMLDivElement>(null)
   const fitRef = useRef<FitAddon>(undefined)
   const termRef = useRef<Terminal>(undefined)
@@ -54,6 +58,17 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
   const settingsRef = useRef(look)
   settingsRef.current = look
   const noticeTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const searchRef = useRef<SearchAddon>(undefined)
+  const [find, setFind] = useState<{ text: string; all: boolean; count?: string }>()
+  const findInput = useRef<HTMLInputElement>(null)
+  // Keyword highlighting applies to saved hosts (network gear), not to local shells and agents.
+  const rules = useMemo(
+    () => (tab.kind === 'host' && settings.highlight ? compileRules(rulesFor(look.highlightSets ?? [], settings.customHighlights)) : undefined),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [tab.kind, settings.highlight, settings.customHighlights, JSON.stringify(look.highlightSets)]
+  )
+  const highlighter = useRef<ReturnType<typeof makeHighlighter>>(undefined)
+  const writeOut = useRef<(s: string) => void>(() => {})
   const flash = (text: string) => {
     setNotice(text)
     clearTimeout(noticeTimer.current)
@@ -63,6 +78,8 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
   useEffect(() => {
     const term = new Terminal({
       allowTransparency: true,
+      // The search addon's highlight-all uses decorations.
+      allowProposedApi: true,
       fontFamily: settings.fontFamily,
       fontSize: settings.fontSize,
       cursorStyle: settings.cursorStyle,
@@ -76,6 +93,13 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
     const serializer = new SerializeAddon()
     term.loadAddon(serializer)
     term.loadAddon(new WebLinksAddon((_e, url) => window.open(url)))
+    const search = new SearchAddon()
+    term.loadAddon(search)
+    searchRef.current = search
+    const results = search.onDidChangeResults(({ resultIndex, resultCount }) =>
+      setFind((f) => f && { ...f, count: resultCount ? `${resultIndex + 1} of ${resultCount}${resultCount >= 1000 ? '+' : ''}` : 'No matches' })
+    )
+    writeOut.current = (d: string) => (highlighter.current ? highlighter.current.push(d) : term.write(d))
     term.open(el.current!)
     fit.fit()
     termRef.current = term
@@ -112,7 +136,8 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
     }
 
     offs.push(
-      h.session.onData((sid, data) => route(sid, () => term.write(data))),
+      h.session.onData((sid, data) => route(sid, () => writeOut.current(data))),
+      h.session.onLog((sid, path) => route(sid, () => onLog?.(tab.id, path))),
       h.session.onStatus((sid, status, message) =>
         route(sid, () => {
           onStatus(tab.id, status)
@@ -225,6 +250,8 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
           : tab.kind === 'install'
             ? h.ai.installAgent(tab.target, cols, rows)
             : h.session.openLocal(tab.target, cols, rows)
+    /** Where this session is being logged, if it is. */
+    let logging: string | undefined
     const connect = (p: Promise<string>) => {
       sessionId = undefined
       sidRef.current = undefined
@@ -235,6 +262,15 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
         sidRef.current = sid
         entry.sessionId = sid
         for (const e of early.splice(0)) if (e.sid === sid) e.run()
+        // A tab moved from another window may already be logging.
+        h.session
+          .logState(sid)
+          .then((path) => {
+            if (sessionId !== sid) return
+            logging = path
+            onLog?.(tab.id, path)
+          })
+          .catch(() => {})
       }).catch((e: Error) => {
         term.write(`\x1b[31m${errText(e)}\x1b[0m\r\n`)
         onStatus(tab.id, 'error')
@@ -260,12 +296,36 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
         .catch((e: Error) => flash(errText(e)))
       term.focus()
     }
+    offs.push(h.session.onLog((sid, path) => route(sid, () => (logging = path))))
+    entry.toggleLog = () => {
+      if (!sessionId) return
+      h.session
+        .setLogging(sessionId, !logging, tab.title)
+        .then((path) => flash(path ? `Logging to ${path}` : 'Logging stopped.'))
+        .catch((e: Error) => flash(errText(e)))
+    }
+    const openFind = () => {
+      const sel = term.getSelection().split('\n')[0]
+      setFind((f) => ({ text: sel || f?.text || '', all: f?.all ?? true }))
+      requestAnimationFrame(() => findInput.current?.select())
+    }
+    entry.openFind = openFind
     term.attachCustomKeyEventHandler((ev) => {
       if (ev.type !== 'keydown' || !ev.ctrlKey || !ev.shiftKey || ev.altKey) return true
       const k = ev.key.toLowerCase()
       if (k === 'e' && tab.kind === 'host') {
         ev.preventDefault()
         entry.sendEnable?.()
+        return false
+      }
+      if (k === 'h') {
+        ev.preventDefault()
+        openFind()
+        return false
+      }
+      if (k === 'l') {
+        ev.preventDefault()
+        entry.toggleLog?.()
         return false
       }
       if (k === 'b' && tab.kind === 'host') {
@@ -288,6 +348,8 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
 
     return () => {
       offs.forEach((f) => f())
+      results.dispose()
+      highlighter.current?.dispose()
       input.dispose()
       resize.dispose()
       ro.disconnect()
@@ -312,6 +374,37 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
     fitRef.current?.fit()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dark, settings, hostLook])
+
+  useEffect(() => {
+    const term = termRef.current
+    if (!term) return
+    highlighter.current?.flush()
+    highlighter.current = rules ? makeHighlighter(rules, (s) => term.write(s)) : undefined
+  }, [rules])
+
+  // Find in scrollback: every keystroke searches; "Highlight all" marks every match.
+  const searchOpts = (all: boolean) => ({
+    decorations: all
+      ? { matchBackground: '#4d4100', matchBorder: '#ffd60a', matchOverviewRuler: '#ffd60a', activeMatchBackground: '#7a4300', activeMatchBorder: '#ff9f0a', activeMatchColorOverviewRuler: '#ff9f0a' }
+      : { matchOverviewRuler: '#ffd60a', activeMatchColorOverviewRuler: '#ff9f0a', activeMatchBackground: '#7a4300', activeMatchBorder: '#ff9f0a' }
+  })
+  const runFind = (text: string, all: boolean, back = false) => {
+    const s = searchRef.current
+    if (!s) return
+    if (!text) {
+      s.clearDecorations()
+      setFind((f) => f && { ...f, count: undefined })
+      return
+    }
+    if (back) s.findPrevious(text, searchOpts(all))
+    else s.findNext(text, searchOpts(all))
+  }
+  const closeFind = () => {
+    searchRef.current?.clearDecorations()
+    termRef.current?.clearSelection()
+    setFind(undefined)
+    termRef.current?.focus()
+  }
 
   useEffect(() => {
     if (active) requestAnimationFrame(() => fitRef.current?.fit())
@@ -376,6 +469,46 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
       )}
       {saveError && <div className="term-bar warn">The password was not saved: {saveError}</div>}
       {notice && <div className="term-bar">{notice}</div>}
+      {find && (
+        <div className="find-bar" onMouseDown={(e) => e.stopPropagation()}>
+          <input
+            ref={findInput}
+            autoFocus
+            value={find.text}
+            placeholder="Find in scrollback"
+            onChange={(e) => {
+              setFind({ ...find, text: e.target.value })
+              runFind(e.target.value, find.all)
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') closeFind()
+              else if (e.key === 'Enter') runFind(find.text, find.all, e.shiftKey)
+            }}
+          />
+          <span className="muted count">{find.text ? find.count : ''}</span>
+          <button className="icon-btn" title="Previous (Shift+Enter)" onClick={() => runFind(find.text, find.all, true)}>
+            <ChevronUp size={14} />
+          </button>
+          <button className="icon-btn" title="Next (Enter)" onClick={() => runFind(find.text, find.all)}>
+            <ChevronDown size={14} />
+          </button>
+          <label className="check small">
+            <input
+              type="checkbox"
+              checked={find.all}
+              onChange={(e) => {
+                setFind({ ...find, all: e.target.checked })
+                searchRef.current?.clearDecorations()
+                runFind(find.text, e.target.checked)
+              }}
+            />
+            Highlight all
+          </label>
+          <button className="icon-btn" title="Close (Esc)" onClick={closeFind}>
+            <X size={14} />
+          </button>
+        </div>
+      )}
       {pasteAsk !== undefined && (
         <div className="term-bar warn">
           <span>

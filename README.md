@@ -26,6 +26,16 @@ Windows window buttons (with Snap Layouts). It also imports your saved sessions 
     as Inherited comes from the folder above, then from Settings.
   - **Press Enter to reconnect** after a connection drops, in the same tab.
   - Serial sessions imported from PuTTY and SecureCRT keep their speed and line settings.
+  - **Session logs**: `Ctrl+Shift+L` (or **Log** in the status bar) records a tab to a file; turn on automatic logging in
+    Settings, per folder or per host. Logs go to `Documents\KiriXterm\Logs\<folder>\<host>_<date>_<time>.log` by default
+    (folder and file name pattern are configurable, `%USERPROFILE%` works). Logs are clean text with a timestamp per line:
+    colors are stripped and erased pager prompts (`--More--`, `-- MORE --`) and corrected typing don't end up in the file.
+    Right-click **Log** to show the file.
+  - **Keyword highlighting** as output arrives: Aruba AOS-CX and AOS-S (event log levels, on-line/off-line, loop protect,
+    STP, PoE faults), Cisco IOS, IOS-XE and NX-OS (syslog severities, line protocol, err-disabled, error counters), and common
+    words, IPs and MAC addresses. Add your own words or regular expressions with a live preview in Settings, Highlighting.
+    Folders and hosts can pick Aruba only, Cisco only, or off.
+  - **Find** in the scrollback with `Ctrl+Shift+H`, with a match count and highlight-all.
 - **Saved hosts in nested folders** (imported paths like `Team 2 / Site / IDFS` become a real tree), with drag and drop,
   folder colours and login defaults, favorites, recent hosts, search, and a breadcrumb in the status bar showing where the
   current host lives. Hosts imported by older versions are converted automatically.
@@ -64,7 +74,7 @@ Windows window buttons (with Snap Layouts). It also imports your saved sessions 
 ## Not yet
 
 Port forwarding, more than two panes, SFTP rename/delete, jump hosts (imported but not used yet), RDP and VNC connections
-(imported and shown, but can't connect yet), session logging, keyword highlighting, send to many sessions, snippets, logon
+(imported and shown, but can't connect yet), send to many sessions, snippets, logon
 scripts, keychain, sync, Termius import, auto-update, code signing.
 
 ## Get the installer

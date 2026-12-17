@@ -11,7 +11,7 @@ export function HostOptionsEditor({ value, onChange, showLogin = true }: { value
     if (v === undefined || v === '') delete next[k]
     onChange(Object.keys(next).length ? next : undefined)
   }
-  const tri = (k: 'legacySsh' | 'autoLogin') => (
+  const tri = (k: 'legacySsh' | 'autoLogin' | 'logAuto') => (
     <select value={o[k] === undefined ? '' : o[k] ? 'on' : 'off'} onChange={(e) => set(k, e.target.value === '' ? undefined : e.target.value === 'on')}>
       <option value="">Inherited</option>
       <option value="on">On</option>
@@ -88,6 +88,28 @@ export function HostOptionsEditor({ value, onChange, showLogin = true }: { value
             <option value="bar">Bar</option>
             <option value="block">Block</option>
             <option value="underline">Underline</option>
+          </select>
+        </label>
+        <label>
+          Log sessions automatically
+          {tri('logAuto')}
+        </label>
+        <label>
+          Log folder
+          <input value={o.logDir ?? ''} placeholder="Inherited" onChange={(e) => set('logDir', e.target.value || undefined)} />
+        </label>
+        <label>
+          Keyword highlighting
+          <select
+            value={o.highlightSets === undefined ? '' : o.highlightSets.join(',') || 'none'}
+            onChange={(e) => set('highlightSets', e.target.value === '' ? undefined : e.target.value === 'none' ? [] : e.target.value.split(','))}
+          >
+            <option value="">Inherited</option>
+            <option value="aruba,common">Aruba</option>
+            <option value="cisco,common">Cisco</option>
+            <option value="aruba,cisco,common">Aruba and Cisco</option>
+            <option value="common">General words only</option>
+            <option value="none">Off</option>
           </select>
         </label>
       </div>

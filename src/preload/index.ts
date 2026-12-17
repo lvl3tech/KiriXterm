@@ -54,7 +54,11 @@ const api: KiriApi = {
     answerSave: (id, choice) => ipcRenderer.invoke('session:answerSave', id, choice),
     adopt: (token) => ipcRenderer.invoke('session:adopt', token),
     sendEnable: (id) => ipcRenderer.invoke('session:sendEnable', id),
-    sendBreak: (id) => ipcRenderer.invoke('session:sendBreak', id)
+    sendBreak: (id) => ipcRenderer.invoke('session:sendBreak', id),
+    setLogging: (id, on, title) => ipcRenderer.invoke('session:setLogging', id, on, title),
+    logState: (id) => ipcRenderer.invoke('session:logState', id),
+    onLog: (cb) => on('session:log', cb),
+    showLog: (path) => ipcRenderer.send('session:showLog', path)
   },
   sftp: {
     list: (id, dir) => ipcRenderer.invoke('sftp:list', id, dir),
