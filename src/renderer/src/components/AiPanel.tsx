@@ -21,6 +21,12 @@ export function AiPanel({ activeTabId, dark, settings, providers, onOpenSettings
   // Agent tabs stay mounted once opened, so a running agent keeps its session while you switch.
   const [visited, setVisited] = useState<Set<string>>(() => new Set([current]))
   useEffect(() => localStorage.setItem('ai.view', current), [current])
+  // "Ask AI about this output" switches to the chat, which sends it.
+  useEffect(() => {
+    const go = () => setView('chat')
+    window.addEventListener('kiri:ask', go)
+    return () => window.removeEventListener('kiri:ask', go)
+  }, [])
 
   return (
     <aside className="ai-panel">
@@ -217,15 +223,28 @@ function Chat({ activeTabId, providers, contextLines, onOpenSettings }: { active
     scroller.current?.scrollTo({ top: scroller.current.scrollHeight })
   }, [messages])
 
-  async function send() {
-    const text = input.trim()
+  // Asked from a terminal (Ctrl+Shift+X or the tab menu): send the prompt with that tab's output.
+  const askRef = useRef<(text: string, output: string) => void>(undefined)
+  askRef.current = (text, output) => send(text, output)
+  useEffect(() => {
+    const on = (e: Event) => {
+      const d = (e as CustomEvent<{ prompt: string; output: string }>).detail
+      askRef.current?.(d.prompt, d.output)
+    }
+    window.addEventListener('kiri:ask', on)
+    return () => window.removeEventListener('kiri:ask', on)
+  }, [])
+
+  async function send(asked?: string, output?: string) {
+    const text = (asked ?? input).trim()
     if (!text || pending) return
+    if (!providers.find((x) => x.id === providerId)) return setError({ message: 'Pick an AI provider first.' })
     setError(undefined)
-    const ctx = withContext ? readContext(activeTabId, contextLines) : ''
+    const ctx = output ?? (withContext ? readContext(activeTabId, contextLines) : '')
     const content = ctx ? `${text}\n\nTerminal output:\n\`\`\`\n${ctx}\n\`\`\`` : text
     const next: ChatMessage[] = [...messages, { role: 'user', content }]
     setMessages([...next, { role: 'assistant', content: '' }])
-    setInput('')
+    if (asked === undefined) setInput('')
     try {
       setPending(await window.kiri.ai.chat(providerId, next))
     } catch (e) {
@@ -319,7 +338,7 @@ function Chat({ activeTabId, providers, contextLines, onOpenSettings }: { active
               <Square size={12} /> Stop
             </button>
           ) : (
-            <button className="btn primary" disabled={!input.trim() || !providerId} onClick={send}>
+            <button className="btn primary" disabled={!input.trim() || !providerId} onClick={() => send()}>
               <Send size={13} /> Send
             </button>
           )}

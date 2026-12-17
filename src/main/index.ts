@@ -22,8 +22,77 @@ import { folderPath } from './library'
 import { expandPath, logFilePath } from './sessionLog'
 import { homedir } from 'node:os'
 import { desktop } from './desktop'
+import { lock } from './lock'
+import { autoBackup, backupNow, listBackups, readBackup, restoreBackup } from './backup'
+import { McpServer } from './mcp'
+import { checkForUpdate, type UpdateInfo } from './updates'
 
 let win: BrowserWindow | undefined
+let lastUpdate: UpdateInfo | undefined
+
+/** Agents (Claude Code, Codex…) reach KiriXterm through this local MCP server when it is turned on. */
+const mcp = new McpServer({
+  version: app.getVersion(),
+  tabs: () =>
+    sessionOps.list().map((x) => {
+      const h = x.hostId ? store.getHost(x.hostId) : undefined
+      return {
+        session_id: x.id,
+        name: h?.name ?? 'Local shell',
+        protocol: h?.protocol ?? 'local',
+        address: h?.host ? `${h.username ? h.username + '@' : ''}${h.host}${h.port ? ':' + h.port : ''}` : undefined,
+        status: x.status
+      }
+    }),
+  hosts: (filter) => {
+    const folders = new Map(store.listFolders().map((f) => [f.id, f]))
+    const path = (id?: string): string => {
+      const f = id ? folders.get(id) : undefined
+      return f ? [path(f.parentId), f.name].filter(Boolean).join(' / ') : ''
+    }
+    const n = filter?.toLowerCase()
+    return store
+      .listHosts()
+      .filter((h) => h.protocol !== 'local')
+      .map((h) => ({ name: h.name, folder: path(h.folderId), protocol: h.protocol, address: `${h.host ?? ''}${h.port ? ':' + h.port : ''}` }))
+      .filter((h) => !n || `${h.name} ${h.folder} ${h.address}`.toLowerCase().includes(n))
+  },
+  output: (id) => (sessionOps.exists(id) ? sessionOps.tail(id) : undefined),
+  suggest: ({ sessionId, command, reason, agent }) => {
+    const wc = sessionOps.ownerOf(sessionId)
+    if (!wc || wc.isDestroyed()) return false
+    const h = sessionOps.hostOf(sessionId)
+    wc.send('mcp:suggest', { id: randomUUID(), sessionId, command, reason, agent, host: h ? store.getHost(h)?.name : undefined })
+    return true
+  }
+})
+
+async function applyMcp(on: boolean) {
+  if (on && !mcp.running) await mcp.start().catch(() => undefined)
+  if (!on && mcp.running) mcp.stop()
+}
+
+/** Agent command line and environment, wired to the MCP server when it is on. The token goes in the environment, not on disk. */
+function agentLaunch(agentId: string, command: string): { command: string; env?: Record<string, string> } {
+  if (!mcp.running) return { command }
+  const env = { KIRIXTERM_MCP_TOKEN: mcp.bearer }
+  if (agentId === 'claude') {
+    const cfg = join(store.dataDir(), 'mcp-kirixterm.json')
+    writeFileSync(cfg, JSON.stringify({ mcpServers: { kirixterm: { type: 'http', url: mcp.url, headers: { Authorization: 'Bearer ${KIRIXTERM_MCP_TOKEN}' } } } }, null, 2))
+    return { command: `${command} --mcp-config "${cfg}"`, env }
+  }
+  if (agentId === 'codex') return { command: `${command} -c mcp_servers.kirixterm.url=${mcp.url} -c mcp_servers.kirixterm.bearer_token_env_var=KIRIXTERM_MCP_TOKEN`, env }
+  return { command, env }
+}
+
+async function runUpdateCheck(force = false): Promise<UpdateInfo | undefined> {
+  const channel = store.getSettings().updateChannel
+  if (channel === 'off' && !force) return lastUpdate
+  const u = await checkForUpdate(app.getVersion(), channel === 'beta' ? 'beta' : 'stable')
+  lastUpdate = u
+  if (u.latest) win?.webContents.send('app:update', u)
+  return u
+}
 
 /** Passwords typed at login, held in memory only until the user answers "Save password?". */
 const pendingSaves = new Map<string, { password: string; saveTo: NonNullable<SshLogin['saveTo']>; timer: NodeJS.Timeout }>()
@@ -256,6 +325,7 @@ function registerIpc() {
   })
 
   ipcMain.handle('session:open', async (e, hostId: string, cols: number, rows: number) => {
+    lock.guard()
     const host = store.getHost(hostId)
     if (!host) throw new Error('Host not found')
     if (host.protocol === 'local')
@@ -368,6 +438,7 @@ function registerIpc() {
   })
   ipcMain.on('session:answer', (_e, id: string, t: string) => sessionOps.answer(id, t))
   ipcMain.handle('session:sendEnable', (e, id: string): string | undefined => {
+    if (lock.locked) return 'KiriXterm is locked.'
     if (sessionOps.ownerOf(id) !== e.sender) return 'That tab is not in this window.'
     return typeEnable(id)
   })
@@ -467,8 +538,15 @@ function registerIpcRest() {
 
   ipcMain.handle('shells:list', () => detectShells())
   ipcMain.handle('settings:get', () => store.getSettings())
-  ipcMain.handle('settings:set', (e, s: Partial<Settings>) => {
+  ipcMain.handle('settings:set', async (e, s: Partial<Settings>) => {
+    lock.guard()
+    if (s.idleLockMinutes || s.lockWithWindows) {
+      const hello = await lock.available()
+      if (!hello.ok) throw new Error(`The app lock needs Windows Hello. ${hello.reason ?? ''}`.trim())
+    }
     const next = store.setSettings(s)
+    lock.apply()
+    await applyMcp(next.mcpServer)
     const problem = desktop.apply(next)
     if (problem) e.sender.send('app:notice', problem)
     return next
@@ -493,7 +571,57 @@ function registerIpcRest() {
     if (/^https:\/\//.test(url)) shell.openExternal(url)
   })
   ipcMain.handle('app:version', () => app.getVersion())
+
+  // App lock
+  ipcMain.handle('lock:state', () => lock.locked)
+  ipcMain.handle('lock:now', () => lock.lockNow())
+  ipcMain.handle('lock:unlock', () => lock.unlock())
+  ipcMain.handle('lock:available', () => lock.available())
+
+  // Backups
+  ipcMain.handle('backup:list', () => listBackups(store.dataDir()))
+  ipcMain.handle('backup:now', () => backupNow(store.filePath(), store.dataDir()))
+  ipcMain.handle('backup:saveAs', async (e) => {
+    const w = BrowserWindow.fromWebContents(e.sender) ?? undefined
+    const r = await dialog.showSaveDialog(w!, {
+      title: 'Save a backup of KiriXterm',
+      defaultPath: `kirixterm-backup-${new Date().toISOString().slice(0, 10)}.json`,
+      filters: [{ name: 'KiriXterm backup', extensions: ['json'] }]
+    })
+    return r.canceled || !r.filePath ? undefined : backupNow(store.filePath(), store.dataDir(), r.filePath)
+  })
+  ipcMain.handle('backup:pick', async (e) => {
+    const w = BrowserWindow.fromWebContents(e.sender) ?? undefined
+    const r = await dialog.showOpenDialog(w!, { title: 'Restore KiriXterm from a backup', defaultPath: store.dataDir(), filters: [{ name: 'KiriXterm backup', extensions: ['json'] }], properties: ['openFile'] })
+    if (r.canceled || !r.filePaths[0]) return undefined
+    return { file: r.filePaths[0], ...readBackup(r.filePaths[0]) }
+  })
+  ipcMain.handle('backup:inspect', (_e, file: string) => readBackup(String(file)))
+  ipcMain.handle('backup:restore', (_e, file: string) => {
+    lock.guard()
+    const safety = restoreBackup(String(file), store.filePath(), store.dataDir())
+    store.reload()
+    desktop.apply(store.getSettings())
+    lock.apply()
+    return safety
+  })
+  ipcMain.handle('backup:reveal', (_e, file?: string) => (file ? shell.showItemInFolder(String(file)) : shell.openPath(store.dataDir())))
+
+  // Updates
+  ipcMain.handle('updates:check', () => runUpdateCheck(true))
+  ipcMain.handle('updates:last', () => lastUpdate)
+
+  // MCP
+  ipcMain.handle('mcp:status', () => ({ running: mcp.running, url: mcp.url }))
+  ipcMain.handle('mcp:setupCommand', (_e, client: 'claude' | 'codex') => {
+    lock.guard()
+    if (!mcp.running) throw new Error('Turn on the MCP server first.')
+    return client === 'codex'
+      ? `codex -c mcp_servers.kirixterm.url=${mcp.url} -c mcp_servers.kirixterm.http_headers.Authorization="Bearer ${mcp.bearer}"`
+      : `claude mcp add --transport http kirixterm ${mcp.url} --header "Authorization: Bearer ${mcp.bearer}"`
+  })
   ipcMain.handle('ai:chat', (e, providerId: string, messages: ChatMessage[]) => {
+    lock.guard()
     const p = store.listAiProviders().find((x) => x.id === providerId)
     if (!p) throw new Error('Pick an AI provider first.')
     return startChat(e.sender, p, store.getAiKey(p.id), messages)
@@ -503,7 +631,8 @@ function registerIpcRest() {
     const agent = findAgent(agentId)
     if (!agent) throw new Error('Unknown agent')
     // npm installs CLIs as .cmd shims on Windows, so start them through cmd.exe.
-    return openLocal(e.sender, shellFor(agent.id, agent.name, agent.command, true), cols, rows)
+    const run = agentLaunch(agent.id, agent.command)
+    return openLocal(e.sender, shellFor(agent.id, agent.name, run.command, true), cols, rows, run.env)
   })
   ipcMain.handle('ai:agentStatus', (_e, agentId: string) => agentStatus(agentId))
   ipcMain.handle('ai:installAgent', (e, agentId: string, cols: number, rows: number) => {
@@ -584,6 +713,22 @@ app.whenReady().then(() => {
     connect: (hostId) => win?.webContents.send('app:connect', hostId)
   })
   createWindow()
+  lock.init(() => store.getSettings())
+  void applyMcp(store.getSettings().mcpServer)
+  // Daily backup check, and a daily look for a new release.
+  const backupTick = () => {
+    const s = store.getSettings()
+    if (s.autoBackup)
+      try {
+        autoBackup(store.filePath(), store.dataDir(), s.backupKeep)
+      } catch {
+        /* a failed backup must never stop the app */
+      }
+  }
+  backupTick()
+  setInterval(backupTick, 6 * 60 * 60 * 1000)
+  setTimeout(() => void runUpdateCheck(), 15_000)
+  setInterval(() => void runUpdateCheck(), 24 * 60 * 60 * 1000)
   const problem = desktop.apply(store.getSettings())
   if (problem) win?.webContents.once('did-finish-load', () => win?.webContents.send('app:notice', problem))
   app.on('activate', () => (BrowserWindow.getAllWindows().length === 0 ? createWindow() : desktop.show()))

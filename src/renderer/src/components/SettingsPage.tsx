@@ -1,15 +1,17 @@
-import { Bot, Keyboard, Megaphone, FileText, FolderOpen, FolderTree, Highlighter, Info, KeyRound, Monitor, Palette, Plus, RotateCcw, Search, Server, Trash2, X } from 'lucide-react'
+import { Bot, Copy, Lock, Shield, Keyboard, Megaphone, FileText, FolderOpen, FolderTree, Highlighter, Info, KeyRound, Monitor, Palette, Plus, RotateCcw, Search, Server, Trash2, X } from 'lucide-react'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { CLI_AGENTS, type AiProvider } from '@shared/ai'
 import { compileRules, highlightText, HIGHLIGHT_SETS, rulesFor, type HighlightColor, type HighlightRule } from '@shared/highlight'
 import type { Credential, Folder, Settings, ShellProfile, TrashEntry, Workspace } from '@shared/types'
 import { askedVars, type Snippet } from '@shared/snippets'
 import { comboOf, conflicts, keyCapture, keyFor, SHORTCUTS } from '@shared/shortcuts'
+import { parseSettingsJson } from '@shared/settingsJson'
+import type { BackupInfo, UpdateInfo } from '@shared/types'
 import { pathText } from '../tree'
 import { AiProviders } from './AiProviders'
 import { errText } from './ui'
 
-export type SettingsSection = 'appearance' | 'hosts' | 'terminal' | 'connections' | 'logging' | 'highlighting' | 'snippets' | 'keyboard' | 'credentials' | 'ai' | 'trash' | 'about'
+export type SettingsSection = 'appearance' | 'hosts' | 'terminal' | 'connections' | 'logging' | 'highlighting' | 'snippets' | 'keyboard' | 'credentials' | 'ai' | 'data' | 'trash' | 'about'
 
 const SECTIONS: { id: SettingsSection; label: string; icon: ReactNode }[] = [
   { id: 'appearance', label: 'Appearance', icon: <Palette size={15} /> },
@@ -22,6 +24,7 @@ const SECTIONS: { id: SettingsSection; label: string; icon: ReactNode }[] = [
   { id: 'keyboard', label: 'Keyboard shortcuts', icon: <Keyboard size={15} /> },
   { id: 'credentials', label: 'Credentials', icon: <KeyRound size={15} /> },
   { id: 'ai', label: 'AI & Integrations', icon: <Bot size={15} /> },
+  { id: 'data', label: 'Privacy & data', icon: <Shield size={15} /> },
   { id: 'trash', label: 'Recently deleted', icon: <Trash2 size={15} /> },
   { id: 'about', label: 'About', icon: <Info size={15} /> }
 ]
@@ -257,6 +260,25 @@ export function SettingsPage(p: Props) {
     { section: 'snippets', label: 'Show the button bar', hint: 'Snippet buttons under a host’s terminal. A button can be for every host or for one folder.', keywords: 'buttons toolbar', control: toggle('showButtonBar') },
     { section: 'snippets', label: 'Pause between lines when pasting', hint: 'For console servers and older switches that drop characters when a config block is pasted at once. Also used by snippets and Send to many. Hosts and folders can have their own.', keywords: 'paste delay pacing slow serial', control: num('pasteLineDelayMs', 0, 5000, 50, 'ms') },
     { section: 'snippets', label: 'Pause between characters', hint: 'Only for very slow consoles. 0 sends each line at once.', keywords: 'paste delay pacing character', control: num('pasteCharDelayMs', 0, 200, 1, 'ms') },
+    // Privacy and data
+    {
+      section: 'data',
+      label: 'Lock after I’m away',
+      hint: 'Covers every KiriXterm window when your PC has been idle this long. Unlock with Windows Hello (face, fingerprint or PIN). Connections stay up. Restarting KiriXterm also unlocks it, but closes every connection.',
+      keywords: 'idle lock windows hello security privacy timeout',
+      control: seg('idleLockMinutes', [[0, 'Off'], [5, '5 min'], [15, '15 min'], [30, '30 min'], [60, '1 hour']])
+    },
+    { section: 'data', label: 'Lock when Windows locks', hint: 'When you press Win+L or Windows locks itself.', keywords: 'win+l security', control: toggle('lockWithWindows') },
+    { section: 'data', label: 'Back up every day', hint: 'A copy of your hosts, folders and settings in the backups folder. Saved passwords stay encrypted for your Windows account.', keywords: 'backup restore', control: toggle('autoBackup') },
+    { section: 'data', label: 'Daily backups to keep', keywords: 'backup', control: num('backupKeep', 1, 60, 1, 'backups') },
+    { section: 'data', label: 'Tell me about new versions', hint: 'Checks GitHub once a day. Nothing is downloaded or installed by itself.', keywords: 'update release beta channel', control: seg('updateChannel', [['stable', 'Stable'], ['beta', 'Stable and beta'], ['off', 'Never']]) },
+    {
+      section: 'data',
+      label: 'Let AI agents use KiriXterm (MCP)',
+      hint: 'Claude Code and Codex in the AI panel can list your tabs and hosts, read a tab’s recent output, and suggest commands. A suggestion only appears as a card: you choose Insert, and you press Enter. Only this PC can connect, with a key that changes every time KiriXterm starts.',
+      keywords: 'mcp model context protocol claude code codex agent',
+      control: toggle('mcpServer')
+    },
 
     // AI
     { section: 'ai', label: 'Terminal lines sent as context', hint: 'When “Include terminal output” is ticked in the AI chat. A selection is sent instead when there is one.', keywords: 'privacy context', control: num('aiContextLines', 10, 500, 10, 'lines') }
@@ -333,6 +355,7 @@ export function SettingsPage(p: Props) {
             {p.section === 'ai' && <AiProviders providers={p.providers} onChange={p.onProvidersChanged} onRemove={p.onRemoveProvider} />}
             {p.section === 'connections' && <KnownHosts />}
             {p.section === 'hosts' && <Workspaces settings={s} onChange={set} />}
+            {p.section === 'data' && !needle && <DataPanels settings={s} onChange={set} />}
             {p.section === 'trash' && <Trash version={p.trashVersion} onRestored={p.onRestored} />}
             {p.section === 'about' && <About />}
           </>
@@ -532,6 +555,296 @@ function Workspaces({ settings, onChange }: { settings: Settings; onChange: (p: 
       ))}
       {list.length === 0 && <span className="hint para">No workspaces yet. Open the tabs you want, then Workspaces › Save open tabs as a workspace.</span>}
     </div>
+  )
+}
+
+function DataPanels({ settings, onChange }: { settings: Settings; onChange: (p: Partial<Settings>) => void }) {
+  return (
+    <>
+      <LockPanel />
+      {settings.mcpServer && <McpPanel />}
+      <Backups />
+      <Updates channel={settings.updateChannel} />
+      <RawSettings settings={settings} onChange={onChange} />
+    </>
+  )
+}
+
+function LockPanel() {
+  const [hello, setHello] = useState<{ ok: boolean; reason?: string }>()
+  useEffect(() => {
+    window.kiri.lock.available().then(setHello)
+  }, [])
+  return (
+    <div className="set-group">
+      <div className="set-row">
+        <div className="set-label">
+          <span>Windows Hello</span>
+          <span className="hint">{hello === undefined ? 'Checking…' : hello.ok ? 'Ready. The lock can be used.' : hello.reason}</span>
+        </div>
+        <button className="btn small" disabled={!hello?.ok} onClick={() => window.kiri.lock.now()} title="Ctrl+Shift+L">
+          <Lock size={13} /> Lock now
+        </button>
+      </div>
+    </div>
+  )
+}
+
+function McpPanel() {
+  const [st, setSt] = useState<{ running: boolean; url: string }>()
+  const [copied, setCopied] = useState<string>()
+  useEffect(() => {
+    const t = setTimeout(() => window.kiri.mcp.status().then(setSt), 300)
+    return () => clearTimeout(t)
+  }, [])
+  const copy = async (c: 'claude' | 'codex') => {
+    try {
+      await navigator.clipboard.writeText(await window.kiri.mcp.setupCommand(c))
+      setCopied(c)
+    } catch (e) {
+      setCopied('Error: ' + errText(e))
+    }
+  }
+  return (
+    <div className="set-group">
+      <div className="set-group-title">MCP server</div>
+      <div className="set-row">
+        <div className="set-label">
+          <span>{st?.running ? 'Running' : 'Starting…'}</span>
+          <span className="hint">
+            {st?.running ? `${st.url} · agents opened from the AI panel are connected automatically.` : ''} Tools: list_tabs, read_terminal, list_hosts, suggest_command.
+          </span>
+        </div>
+      </div>
+      <div className="set-row">
+        <div className="set-label">
+          <span>Use it from an agent you started yourself</span>
+          <span className="hint">Copies a setup command with this session’s key. Run it in that agent’s terminal. The key stops working when KiriXterm restarts.</span>
+          {copied && <span className="hint">{copied.startsWith('Error') ? copied : 'Copied.'}</span>}
+        </div>
+        <span className="ws-row">
+          <button className="btn small" disabled={!st?.running} onClick={() => copy('claude')}>
+            <Copy size={13} /> Claude Code
+          </button>
+          <button className="btn small" disabled={!st?.running} onClick={() => copy('codex')}>
+            <Copy size={13} /> Codex
+          </button>
+        </span>
+      </div>
+    </div>
+  )
+}
+
+function Backups() {
+  const [list, setList] = useState<BackupInfo[]>([])
+  const [msg, setMsg] = useState<{ text: string; bad?: boolean }>()
+  const [confirm, setConfirm] = useState<{ file: string; name: string; hosts: number; folders: number }>()
+  const load = () => window.kiri.backup.list().then(setList)
+  useEffect(() => {
+    load()
+  }, [])
+  const fmt = useMemo(() => new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }), [])
+  const run = async (fn: () => Promise<unknown>, ok: (r: unknown) => string | undefined) => {
+    try {
+      const r = await fn()
+      const t = ok(r)
+      if (t) setMsg({ text: t })
+      load()
+    } catch (e) {
+      setMsg({ text: errText(e), bad: true })
+    }
+  }
+  const ask = async (file: string, name: string) => {
+    try {
+      setConfirm({ file, name, ...(await window.kiri.backup.inspect(file)) })
+    } catch (e) {
+      setMsg({ text: errText(e), bad: true })
+    }
+  }
+  return (
+    <div className="set-group">
+      <div className="set-group-title">Backups</div>
+      <p className="hint para">
+        Restoring replaces your hosts, folders, credentials and settings with the backup. Your current data is saved as a backup first. Saved passwords only work on the Windows account that saved them;
+        to move to another PC, use Export instead.
+      </p>
+      <div className="set-row">
+        <span className="ws-row">
+          <button className="btn small" onClick={() => run(() => window.kiri.backup.now(), () => 'Backed up.')}>
+            Back up now
+          </button>
+          <button className="btn small" onClick={() => run(() => window.kiri.backup.saveAs(), (f) => (f ? `Saved to ${f}` : undefined))}>
+            Save a copy…
+          </button>
+          <button
+            className="btn small"
+            onClick={() =>
+              run(
+                () => window.kiri.backup.pick(),
+                (r) => {
+                  const x = r as { file: string; hosts: number; folders: number } | undefined
+                  if (x) setConfirm({ ...x, name: x.file.split(/[\\/]/).pop() ?? x.file })
+                  return undefined
+                }
+              )
+            }
+          >
+            Restore from a file…
+          </button>
+          <button className="btn small" onClick={() => window.kiri.backup.reveal()}>
+            <FolderOpen size={13} /> Data folder
+          </button>
+        </span>
+      </div>
+      {msg && <div className={msg.bad ? 'error' : 'hint para'}>{msg.text}</div>}
+      {confirm && (
+        <div className="set-row">
+          <div className="set-label">
+            <span className="danger-text">Restore {confirm.name}?</span>
+            <span className="hint">
+              It has {confirm.hosts} hosts and {confirm.folders} folders. Everything you have now is replaced, after a safety backup. Open tabs stay open.
+            </span>
+          </div>
+          <span className="ws-row">
+            <button
+              className="btn small destructive"
+              onClick={() =>
+                run(
+                  async () => {
+                    const safety = await window.kiri.backup.restore(confirm.file)
+                    setConfirm(undefined)
+                    setTimeout(() => location.reload(), 1200)
+                    return safety
+                  },
+                  () => 'Restored. Reloading…'
+                )
+              }
+            >
+              Restore
+            </button>
+            <button className="btn small" onClick={() => setConfirm(undefined)}>
+              Cancel
+            </button>
+          </span>
+        </div>
+      )}
+      {list.slice(0, 12).map((b) => (
+        <div key={b.file} className="set-row backup-row">
+          <div className="set-label">
+            <span>{fmt.format(b.at)}</span>
+            <span className="hint">
+              {b.name.includes('before-restore') ? 'Saved before a restore' : b.auto ? 'Daily' : 'Manual'} · {Math.max(1, Math.round(b.bytes / 1024))} KB
+            </span>
+          </div>
+          <span className="ws-row">
+            <button className="btn small" onClick={() => window.kiri.backup.reveal(b.file)}>
+              Show
+            </button>
+            <button className="btn small" onClick={() => ask(b.file, fmt.format(b.at))}>
+              Restore…
+            </button>
+          </span>
+        </div>
+      ))}
+      {list.length === 0 && <span className="hint para">No backups yet.</span>}
+    </div>
+  )
+}
+
+function Updates({ channel }: { channel: Settings['updateChannel'] }) {
+  const [u, setU] = useState<UpdateInfo>()
+  const [busy, setBusy] = useState(false)
+  const [version, setVersion] = useState('')
+  useEffect(() => {
+    window.kiri.updates.last().then(setU)
+    window.kiri.app.version().then(setVersion)
+  }, [])
+  return (
+    <div className="set-group">
+      <div className="set-row">
+        <div className="set-label">
+          <span>Version {version}</span>
+          <span className="hint">
+            {u?.error
+              ? u.error
+              : u?.latest
+                ? `${u.latest.version}${u.latest.prerelease ? ' (beta)' : ''} is available.`
+                : u
+                  ? `Up to date (checked ${new Date(u.checked).toLocaleTimeString()}).`
+                  : channel === 'off'
+                    ? 'Not checking for new versions.'
+                    : 'Not checked yet.'}
+          </span>
+        </div>
+        <span className="ws-row">
+          {u?.latest && (
+            <button className="btn small primary" onClick={() => window.kiri.app.openExternal(u.latest!.url)}>
+              See what’s new
+            </button>
+          )}
+          <button
+            className="btn small"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true)
+              setU(await window.kiri.updates.check())
+              setBusy(false)
+            }}
+          >
+            {busy ? 'Checking…' : 'Check now'}
+          </button>
+        </span>
+      </div>
+    </div>
+  )
+}
+
+/** The settings as JSON, for quick bulk edits. Hosts and secrets are not in here. */
+function RawSettings({ settings, onChange }: { settings: Settings; onChange: (p: Partial<Settings>) => void }) {
+  const [open, setOpen] = useState(false)
+  const [text, setText] = useState('')
+  const [errors, setErrors] = useState<string[]>([])
+  const [applied, setApplied] = useState(false)
+  const fresh = () => JSON.stringify(settings, null, 2)
+  return (
+    <details className="set-group raw-settings" open={open} onToggle={(e) => (setOpen(e.currentTarget.open), e.currentTarget.open && setText(fresh()))}>
+      <summary className="set-group-title">Edit settings as JSON</summary>
+      <p className="hint para">For bulk changes. Hosts, folders and passwords aren’t in here. Unknown names and wrong kinds of values are refused, and nothing changes until Apply.</p>
+      <textarea
+        className="raw-json"
+        spellCheck={false}
+        value={text}
+        onChange={(e) => {
+          setText(e.target.value)
+          setErrors([])
+          setApplied(false)
+        }}
+      />
+      {errors.map((x) => (
+        <div key={x} className="bad-text">
+          {x}
+        </div>
+      ))}
+      <div className="ws-row">
+        <button
+          className="btn small primary"
+          onClick={() => {
+            const r = parseSettingsJson(text)
+            setErrors(r.errors)
+            if (r.settings) {
+              onChange(r.settings)
+              setApplied(true)
+            }
+          }}
+        >
+          Apply
+        </button>
+        <button className="btn small" onClick={() => (setText(fresh()), setErrors([]), setApplied(false))}>
+          Discard changes
+        </button>
+        {applied && <span className="hint">Applied.</span>}
+      </div>
+    </details>
   )
 }
 

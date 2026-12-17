@@ -1,3 +1,4 @@
+import { LockScreen, McpSuggestions } from './components/Guard'
 import { FolderOpen, Moon, PanelTopClose, Sun } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { DEFAULT_SETTINGS, type SessionStatus, type Settings } from '@shared/types'
@@ -128,6 +129,8 @@ export function DetachedApp({ token }: { token: string }) {
           />
         )}
       </main>
+      <McpSuggestions />
+      <LockScreen />
     </div>
   )
 }

@@ -45,7 +45,10 @@ interface Owner {
   watchers: Set<{ data?: (d: string) => void; status?: (s: SessionStatus) => void }>
   /** Shows a dimmed note in the terminal. */
   say?: (text: string) => void
+  /** The last output, for AI agents reading the terminal (MCP). */
+  tail: string
 }
+const TAIL_MAX = 64 * 1024
 const owners = new Map<string, Owner>()
 const logs = new Map<string, SessionLog>()
 
@@ -59,7 +62,7 @@ function stopLog(id: string, reason?: string) {
 }
 
 function emitter(wc: WebContents, id: string) {
-  const o: Owner = { wc, wcId: wc.id, held: [], status: 'connecting', watchers: new Set() }
+  const o: Owner = { wc, wcId: wc.id, held: [], status: 'connecting', watchers: new Set(), tail: '' }
   owners.set(id, o)
   const send = (channel: string, ...args: unknown[]) => {
     if (o.wc && !o.wc.isDestroyed()) o.wc.send(channel, id, ...args)
@@ -69,6 +72,7 @@ function emitter(wc: WebContents, id: string) {
       logs.get(id)?.write(d)
       if (o.wc) send('session:data', d)
       else o.held.push(d)
+      o.tail = (o.tail + d).slice(-TAIL_MAX)
       for (const w of o.watchers) w.data?.(d)
     },
     status: (s: SessionStatus, m?: string) => {
@@ -84,7 +88,7 @@ function emitter(wc: WebContents, id: string) {
   return fns
 }
 
-export async function openLocal(wc: WebContents, profile: ShellProfile, cols: number, rows: number) {
+export async function openLocal(wc: WebContents, profile: ShellProfile, cols: number, rows: number, extraEnv?: Record<string, string>) {
   // node-pty is a native module; load it lazily so a missing build only breaks local shells.
   const pty = await import('node-pty')
   const id = randomUUID()
@@ -94,7 +98,7 @@ export async function openLocal(wc: WebContents, profile: ShellProfile, cols: nu
     cols,
     rows,
     cwd: homedir(),
-    env: { ...process.env, TERM: 'xterm-256color', COLORTERM: 'truecolor' } as Record<string, string>,
+    env: { ...process.env, ...extraEnv, TERM: 'xterm-256color', COLORTERM: 'truecolor' } as Record<string, string>,
     useConpty: true
   })
   proc.onData(emit.data)
@@ -593,6 +597,10 @@ export const sessionOps = {
     for (const id of [...logs.keys()]) stopLog(id, 'KiriXterm closed')
   },
   exists: (id: string) => sessions.has(id),
+  /** Open sessions, for the MCP server. */
+  list: () => [...sessions.entries()].map(([id, s]) => ({ id, hostId: s.hostId, status: owners.get(id)?.status ?? 'connecting' })),
+  /** Recent output of a session (raw, with escape codes). */
+  tail: (id: string) => owners.get(id)?.tail ?? '',
   note: (id: string, text: string) => owners.get(id)?.say?.(text),
   /** Listen to a session's output and status from the main process. */
   watch: (id: string, w: { data?: (d: string) => void; status?: (s: SessionStatus) => void }) => {

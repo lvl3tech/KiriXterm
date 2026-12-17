@@ -273,6 +273,14 @@ export const store = {
 
   // Settings
   getSettings: (): Settings => load().settings,
+  /** The data file (hosts, folders, settings; secrets inside are DPAPI-encrypted). */
+  filePath: () => file(),
+  dataDir: () => dir(),
+  /** Drops the in-memory copy so the next read loads the file again (after a restore). */
+  reload: () => {
+    cache = undefined
+    load()
+  },
   setSettings: (patch: Partial<Settings>): Settings =>
     change((s) => {
       s.settings = { ...s.settings, ...patch }

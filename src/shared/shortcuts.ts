@@ -19,6 +19,8 @@ export const SHORTCUTS: ShortcutAction[] = [
   { id: 'split', label: 'Split right', key: 'Ctrl+Shift+D', scope: 'app' },
   { id: 'ai', label: 'Show or hide the AI panel', key: 'Ctrl+Shift+A', scope: 'app' },
   { id: 'sftp', label: 'Show or hide the file browser', key: 'Ctrl+Shift+F', scope: 'app' },
+  { id: 'askAi', label: 'Ask AI about the selection or recent output', key: 'Ctrl+Shift+X', scope: 'app' },
+  { id: 'lockNow', label: 'Lock KiriXterm now', key: 'Ctrl+Alt+L', scope: 'app' },
   { id: 'commandBar', label: 'Send to many tabs (command bar)', key: 'Ctrl+Shift+M', scope: 'app' },
   { id: 'enable', label: 'Type the enable password', key: 'Ctrl+Shift+E', scope: 'terminal' },
   { id: 'break', label: 'Send a serial break', key: 'Ctrl+Shift+B', scope: 'terminal' },

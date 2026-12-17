@@ -105,6 +105,32 @@ const api: KiriApi = {
     onConnectHost: (cb) => on('app:connect', cb),
     onNotice: (cb) => on('app:notice', cb)
   },
+  lock: {
+    state: () => ipcRenderer.invoke('lock:state'),
+    now: () => ipcRenderer.invoke('lock:now'),
+    unlock: () => ipcRenderer.invoke('lock:unlock'),
+    available: () => ipcRenderer.invoke('lock:available'),
+    onChanged: (cb) => on('lock:changed', cb)
+  },
+  backup: {
+    list: () => ipcRenderer.invoke('backup:list'),
+    now: () => ipcRenderer.invoke('backup:now'),
+    saveAs: () => ipcRenderer.invoke('backup:saveAs'),
+    pick: () => ipcRenderer.invoke('backup:pick'),
+    inspect: (f) => ipcRenderer.invoke('backup:inspect', f),
+    restore: (f) => ipcRenderer.invoke('backup:restore', f),
+    reveal: (f) => ipcRenderer.invoke('backup:reveal', f)
+  },
+  updates: {
+    check: () => ipcRenderer.invoke('updates:check'),
+    last: () => ipcRenderer.invoke('updates:last'),
+    onAvailable: (cb) => on('app:update', cb)
+  },
+  mcp: {
+    status: () => ipcRenderer.invoke('mcp:status'),
+    setupCommand: (c) => ipcRenderer.invoke('mcp:setupCommand', c),
+    onSuggest: (cb) => on('mcp:suggest', cb)
+  },
   window: {
     minimize: () => ipcRenderer.send('window:minimize'),
     maximize: () => ipcRenderer.send('window:maximize'),

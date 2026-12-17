@@ -508,3 +508,22 @@ body.resizing-x .xterm, body.resizing-y .xterm { pointer-events: none; }
 .ws-row .grow { flex: 1; min-width: 0; }
 .notes-field { min-height: 64px; resize: vertical; font-size: 12px; }
 .statusbar button.has { color: var(--accent); }
+
+/* Phase 6: lock screen, agent suggestions, update notice, data settings */
+.lock-screen { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; background: var(--bg, #131316); }
+.lock-card { display: flex; flex-direction: column; align-items: center; gap: 12px; max-width: 360px; text-align: center; }
+.lock-card h2 { margin: 6px 0 0; font-size: 18px; }
+.lock-card .btn { min-width: 200px; justify-content: center; }
+.suggestions { position: fixed; right: 16px; bottom: 44px; z-index: 60; display: flex; flex-direction: column; gap: 8px; width: 380px; }
+.suggestion { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 10px; background: var(--raised); border: 1px solid var(--line-2); box-shadow: var(--shadow); }
+.suggestion header { display: flex; align-items: center; gap: 6px; font-weight: 500; }
+.suggestion header .grow { flex: 1; }
+.suggestion-cmd { display: block; padding: 6px 8px; font-size: 12px; color: var(--text); white-space: pre-wrap; word-break: break-all; user-select: text; }
+.suggestion-actions { display: flex; gap: 6px; }
+.update-notice { position: fixed; left: 50%; transform: translateX(-50%); top: 56px; z-index: 55; display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 10px; background: var(--raised); border: 1px solid var(--line-2); box-shadow: var(--shadow); }
+.raw-json { width: 100%; min-height: 260px; font-family: var(--mono); font-size: 12px; resize: vertical; }
+.backup-row code { font-size: 11px; }
+.raw-settings { padding: 0 0 12px; }
+.raw-settings > summary { padding: 12px 16px; cursor: pointer; }
+.raw-settings > .raw-json, .raw-settings > .ws-row, .raw-settings > .bad-text, .raw-settings > .hint { margin: 0 16px; width: auto; }
+.raw-settings > .ws-row { margin-top: 8px; }

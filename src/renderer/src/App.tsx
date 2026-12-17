@@ -7,6 +7,7 @@ import { CommandPalette } from './components/CommandPalette'
 import { ExportDialog } from './components/ExportDialog'
 import { COLORS as TAB_COLORS, FolderEditor, HostEditor } from './components/HostEditor'
 import { HostNotes } from './components/HostNotes'
+import { LockScreen, McpSuggestions, UpdateNotice } from './components/Guard'
 import { ImportDialog } from './components/ImportDialog'
 import { Logo } from './components/Logo'
 import { SettingsPage, type SettingsSection } from './components/SettingsPage'
@@ -14,7 +15,7 @@ import { SftpPanel } from './components/SftpPanel'
 import { Sidebar } from './components/Sidebar'
 import { TerminalView, type TabSpec } from './components/TerminalView'
 import { ConfirmDialog, ContextMenu, errText, Resizer, type ConfirmOptions, type ConfirmResult, type MenuRow } from './components/ui'
-import { handedOff, sendToTab, terminals } from './terminals'
+import { askAiAbout, handedOff, sendToTab, terminals } from './terminals'
 import { ButtonBar, CommandBar, SnippetPicker, VarDialog, type PendingSend, type SendTarget } from './components/Send'
 import { askedVars, buttonsFor, fillSnippet, toKeystrokes, type Snippet, type SnippetContext } from '@shared/snippets'
 import { actionFor, keyCapture } from '@shared/shortcuts'
@@ -115,7 +116,11 @@ export function App() {
 
   const updateSettings = useCallback((patch: Partial<Settings>) => {
     setSettings((s) => ({ ...s, ...patch }))
-    k.settings.set(patch)
+    // The main process can refuse a change (the app lock without Windows Hello); show why and undo it.
+    k.settings.set(patch).catch(async (e) => {
+      setToast({ msg: errText(e), n: Date.now() })
+      setSettings(await k.settings.get())
+    })
   }, [])
 
   /** Live resizing: change the layout while dragging, save once on release. */
@@ -200,6 +205,22 @@ export function App() {
     [openTab, reloadLibrary]
   )
   const openShell = useCallback((s: ShellProfile) => openTab({ title: s.name, kind: 'local', target: s.id }), [openTab])
+
+  // Ask AI about a tab's output: open the AI panel first if needed, then hand the question to the chat.
+  const aiRef = useRef(ai)
+  aiRef.current = ai
+  const askAbout = (tabId?: string) => {
+    const t = tabs.find((x) => x.id === tabId)
+    if (!t) return
+    const h = t.kind === 'host' ? hosts.find((x) => x.id === t.target) : undefined
+    const label = h ? `${h.name} (${h.protocol === 'local' ? 'local shell' : h.protocol.toUpperCase()})` : tabLabel(t)
+    if (aiRef.current) {
+      if (!askAiAbout(t.id, label)) flash('Nothing to ask about yet: the tab has no output.')
+    } else {
+      setAi(true)
+      setTimeout(() => askAiAbout(t.id, label) || flash('Nothing to ask about yet: the tab has no output.'), 200)
+    }
+  }
 
   // The tray menu's recent hosts, and messages from the main process (e.g. the hotkey is taken).
   const hostsRef = useRef(hosts)
@@ -377,6 +398,7 @@ export function App() {
         { label: 'Rename tab…', icon: <Pencil size={14} />, run: () => setRenaming(t.id) },
         { swatches: TAB_COLORS, label: 'Tab color', current: t.color, pick: (color) => patchTab(t.id, { color }) },
         null,
+        { label: 'Ask AI about this output', icon: <Bot size={14} />, run: () => askAbout(t.id) },
         { label: 'Move to new window', icon: <AppWindow size={14} />, run: () => detachTab(t.id) },
         { label: 'Reconnect', icon: <RotateCw size={14} />, disabled: t.kind !== 'host' || !isDown(t.id), run: () => terminals.get(t.id)?.reconnect?.() },
         { label: `Reconnect all disconnected (${downHosts().length})`, disabled: downHosts().length === 0, run: reconnectAll },
@@ -502,6 +524,8 @@ export function App() {
         split: () => splitRight(),
         ai: () => setAi((v) => !v),
         sftp: () => setSftp((v) => !v),
+        askAi: () => askAbout(focused ?? active),
+        lockNow: () => k.lock.now(),
         commandBar: () => setCommandBar((v) => !v)
       }
       if (act && run[act]) {
@@ -1067,6 +1091,9 @@ export function App() {
       )}
       {exportScope && <ExportDialog scope={exportScope} onClose={() => setExportScope(undefined)} />}
       {tabMenu && <ContextMenu {...tabMenu} onClose={() => setTabMenu(undefined)} />}
+      <McpSuggestions />
+      <UpdateNotice />
+      <LockScreen />
       {toast && (
         <div className="toast" key={toast.n}>
           <span>{toast.msg}</span>

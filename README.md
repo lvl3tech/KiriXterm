@@ -102,6 +102,18 @@ Windows window buttons (with Snap Layouts). It also imports your saved sessions 
   (Settings › Keyboard shortcuts).
 - **Drop-down mode**: the show/hide key drops KiriXterm from the top of the screen, like a Quake console.
 
+- **App lock**: after an idle time, or when Windows locks, every window is covered until Windows Hello (face, fingerprint
+  or PIN) unlocks it (`Ctrl+Shift+L` locks now). Connections stay up.
+- **Backups**: a daily copy of the data file (keeps the last 10), Back up now, Save a copy, and Restore with a safety copy
+  first. Settings › Privacy & data.
+- **Settings as JSON**: edit all settings at once, with checks before anything changes.
+- **New version notice**: checks GitHub releases once a day (stable, or stable and beta, or never). Nothing downloads by
+  itself.
+- **Ask AI about this output** (`Ctrl+Shift+X`, or right-click a tab): sends the selection or recent output to the AI chat.
+- **MCP server** (off by default): Claude Code and Codex in the AI panel can list tabs and hosts, read a tab's output and
+  suggest commands. A suggestion is a card with Insert and Copy; nothing runs unless you press Enter. Local only, with a key
+  that changes on every start.
+
 ## Not yet
 
 Port forwarding, more than two panes, SFTP rename/delete, RDP and VNC connections (imported and shown, but can't connect
