@@ -128,6 +128,15 @@ export const store = {
     return { username, password: store.getPassword(host.id), keyPath: host.keyPath }
   },
 
+  effectiveOptions: (host: Host) => lib.effectiveOptions(load(), host, load().settings),
+  /** The password of the host's enable credential, if it has one. */
+  enableSecret(host: Host): { name?: string; secret?: string } {
+    const s = load()
+    const c = lib.resolveEnable(s, host)
+    if (!c) return {}
+    return { name: c.name, secret: s.credVault[c.id] ? decrypt(s.credVault[c.id]) : undefined }
+  },
+
   // Folders
   listFolders: (): Folder[] => load().folders,
   saveFolder: (f: Folder): Folder =>

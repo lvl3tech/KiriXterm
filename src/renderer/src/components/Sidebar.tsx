@@ -207,7 +207,12 @@ export function Sidebar(p: Props) {
   const hostRow = (h: Host, key = h.id) => {
     const c = hostColor(h)
     const state = live[h.id]
-    const sub = h.protocol === 'local' ? h.shell : `${h.username ? h.username + '@' : ''}${h.host}${h.port && h.port !== 22 ? ':' + h.port : ''}`
+    const sub =
+      h.protocol === 'local'
+        ? h.shell
+        : h.protocol === 'serial'
+          ? `${h.host || 'No COM port'} · ${h.serial?.baudRate ?? 9600}`
+          : `${h.username ? h.username + '@' : ''}${h.host}${h.port && h.port !== (h.protocol === 'telnet' ? 23 : 22) ? ':' + h.port : ''}`
     return (
       <div
         key={key}

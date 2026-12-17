@@ -1,7 +1,7 @@
-import { AppWindow, Bot, ChevronDown, ChevronRight, Columns2, FolderTree, Moon, PanelLeft, Plus, Search, Settings as SettingsIcon, Sun, X } from 'lucide-react'
+import { AppWindow, Bot, ChevronDown, ChevronRight, Columns2, FolderTree, KeyRound, Moon, PanelLeft, Plus, Search, Settings as SettingsIcon, Sun, X, Zap } from 'lucide-react'
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { AiProvider } from '@shared/ai'
-import { DEFAULT_SETTINGS, type Credential, type Folder, type Host, type SessionStatus, type Settings, type ShellProfile, type TrashEntry } from '@shared/types'
+import { DEFAULT_SERIAL, DEFAULT_SETTINGS, type Credential, type Folder, type Host, type SessionStatus, type Settings, type ShellProfile, type TrashEntry } from '@shared/types'
 import { AiPanel } from './components/AiPanel'
 import { CommandPalette } from './components/CommandPalette'
 import { FolderEditor, HostEditor } from './components/HostEditor'
@@ -703,9 +703,20 @@ export function App() {
             )}
             {focusedHost && (
               <span className="addr">
-                {focusedHost.protocol.toUpperCase()} · {focusedHost.username ? focusedHost.username + '@' : ''}
-                {focusedHost.host}:{focusedHost.port ?? 22}
+                {focusedHost.protocol === 'serial'
+                  ? `Serial · ${focusedHost.host} · ${serialSummary(focusedHost)}`
+                  : `${focusedHost.protocol.toUpperCase()} · ${focusedHost.username ? focusedHost.username + '@' : ''}${focusedHost.host}:${focusedHost.port ?? (focusedHost.protocol === 'telnet' ? 23 : 22)}`}
               </span>
+            )}
+            {focusedHost && focusedTab && ['ssh', 'telnet', 'serial'].includes(focusedHost.protocol) && status[focusedTab.id] === 'connected' && (
+              <button onClick={() => terminals.get(focusedTab.id)?.sendEnable?.()} title="Type the enable password (Ctrl+Shift+E)">
+                <KeyRound size={13} /> Enable
+              </button>
+            )}
+            {focusedHost?.protocol === 'serial' && focusedTab && status[focusedTab.id] === 'connected' && (
+              <button onClick={() => terminals.get(focusedTab.id)?.sendBreak?.()} title="Send a break, for ROMMON or the boot menu (Ctrl+Shift+B)">
+                <Zap size={13} /> Break
+              </button>
             )}
             {focusedTab && sizes[focusedTab.id] && <span>{sizes[focusedTab.id]}</span>}
             <span className="spacer" />
@@ -823,4 +834,10 @@ export function App() {
       )}
     </div>
   )
+}
+
+/** "9600 8N1", the way console settings are usually written. */
+function serialSummary(h: Host) {
+  const s = { ...DEFAULT_SERIAL, ...h.serial }
+  return `${s.baudRate} ${s.dataBits}${s.parity[0].toUpperCase()}${s.stopBits}`
 }

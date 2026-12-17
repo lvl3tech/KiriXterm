@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { Credential, Folder, FolderStats, Host, TrashEntry, TrashKind } from '@shared/types'
+import type { Credential, Folder, FolderStats, Host, HostOptions, Settings, TrashEntry, TrashKind } from '@shared/types'
 import type { AiProvider } from '@shared/ai'
 
 /**
@@ -24,6 +24,8 @@ export interface TrashRecord extends TrashEntry {
     movedFolders?: string[]
     /** Credential deletes: hosts that used it. */
     usedBy?: string[]
+    /** Credential deletes: hosts that used it as their enable password. */
+    enableFor?: string[]
   }
 }
 
@@ -183,17 +185,28 @@ export function removeFolder(lib: Library, id: string, mode: 'moveUp' | 'all'): 
 }
 
 export function credentialUsage(lib: Library, id: string): number {
-  return lib.hosts.filter((h) => h.credentialId === id).length + lib.folders.filter((f) => f.defaults?.credentialId === id).length
+  return (
+    lib.hosts.filter((h) => h.credentialId === id || h.enableCredentialId === id).length +
+    lib.folders.filter((f) => f.defaults?.credentialId === id || f.defaults?.enableCredentialId === id).length
+  )
 }
 
 export function removeCredential(lib: Library, id: string): TrashRecord | undefined {
   const c = lib.credentials.find((x) => x.id === id)
   if (!c) return
   const usedBy = lib.hosts.filter((h) => h.credentialId === id).map((h) => h.id)
-  for (const h of lib.hosts) if (h.credentialId === id) delete h.credentialId
-  for (const f of lib.folders) if (f.defaults?.credentialId === id) delete f.defaults.credentialId
+  const enableFor = lib.hosts.filter((h) => h.enableCredentialId === id).map((h) => h.id)
+  for (const h of lib.hosts) {
+    if (h.credentialId === id) delete h.credentialId
+    if (h.enableCredentialId === id) delete h.enableCredentialId
+  }
+  for (const f of lib.folders) {
+    if (f.defaults?.credentialId === id) delete f.defaults.credentialId
+    if (f.defaults?.enableCredentialId === id) delete f.defaults.enableCredentialId
+  }
   lib.credentials = lib.credentials.filter((x) => x.id !== id)
-  return addTrash(lib, 'credential', c.name, { credential: c, credVault: take(lib.credVault, [id]), usedBy }, usedBy.length ? `Used by ${plural(usedBy.length, 'host')}` : undefined)
+  const n = new Set([...usedBy, ...enableFor]).size
+  return addTrash(lib, 'credential', c.name, { credential: c, credVault: take(lib.credVault, [id]), usedBy, enableFor }, n ? `Used by ${plural(n, 'host')}` : undefined)
 }
 
 export function removeAiProvider(lib: Library, id: string): TrashRecord | undefined {
@@ -233,6 +246,10 @@ export function restore(lib: Library, trashId: string): boolean {
     for (const id of p.usedBy ?? []) {
       const h = lib.hosts.find((x) => x.id === id)
       if (h && !h.credentialId) h.credentialId = p.credential.id
+    }
+    for (const id of p.enableFor ?? []) {
+      const h = lib.hosts.find((x) => x.id === id)
+      if (h && !h.enableCredentialId) h.enableCredentialId = p.credential.id
     }
   }
   if (p.provider && !hasId(lib.aiProviders, p.provider.id)) lib.aiProviders.push(p.provider)
@@ -297,4 +314,44 @@ export function moveFolder(lib: Library, id: string, parentId: string | undefine
   f.parentId = parentId
   reorder(lib.folders.filter((x) => x.parentId === parentId), id, beforeId)
   return true
+}
+
+const OPTION_KEYS: (keyof HostOptions)[] = [
+  'keepaliveSec',
+  'connectTimeoutSec',
+  'terminalType',
+  'encoding',
+  'backspace',
+  'legacySsh',
+  'autoLogin',
+  'fontFamily',
+  'fontSize',
+  'lineHeight',
+  'cursorStyle',
+  'scrollback'
+]
+
+/**
+ * A host's settings after inheritance: the host's own value, else the nearest folder's
+ * (innermost first), else the global setting.
+ */
+export function effectiveOptions(lib: Pick<Library, 'folders'>, host: Host, settings: Settings): Required<HostOptions> {
+  const out = {} as Record<keyof HostOptions, unknown>
+  for (const k of OPTION_KEYS) out[k] = settings[k as keyof Settings]
+  for (const f of folderPath(lib, host.folderId)) Object.assign(out, defined(f.defaults?.options))
+  Object.assign(out, defined(host.options))
+  return out as Required<HostOptions>
+}
+
+function defined(o: HostOptions | undefined): Partial<HostOptions> {
+  const r: Record<string, unknown> = {}
+  if (o) for (const k of OPTION_KEYS) if (o[k] !== undefined && o[k] !== '') r[k] = o[k]
+  return r
+}
+
+/** The credential "Send enable password" uses: the host's own, else the nearest folder's. */
+export function resolveEnable(lib: Pick<Library, 'folders' | 'credentials'>, host: Host): Credential | undefined {
+  let id = host.enableCredentialId
+  for (const f of folderPath(lib, host.folderId).reverse()) id ??= f.defaults?.enableCredentialId
+  return id ? lib.credentials.find((c) => c.id === id) : undefined
 }

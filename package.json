@@ -1,7 +1,7 @@
 {
   "name": "kirixterm",
   "productName": "KiriXterm",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "A modern SSH and terminal client for Windows with session import from PuTTY, MobaXterm, Tabby, OpenSSH, WinSCP and SecureCRT.",
   "main": "out/main/index.js",
   "private": true,
@@ -23,6 +23,7 @@
     "@xterm/xterm": "^6.0.0",
     "fast-xml-parser": "^5.12.1",
     "node-pty": "^1.1.0",
+    "serialport": "^13.0.0",
     "ssh2": "^1.17.0",
     "yaml": "^2.9.1"
   },
@@ -46,6 +47,7 @@
   "allowScripts": {
     "node-pty": true,
     "ssh2": false,
-    "electron-winstaller": false
+    "electron-winstaller": false,
+    "@serialport/bindings-cpp": false
   }
 }
