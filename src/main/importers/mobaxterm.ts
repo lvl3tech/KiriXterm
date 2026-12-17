@@ -13,6 +13,8 @@ const TYPES: Record<string, { protocol?: Protocol; label: string; port: number }
   '12': { protocol: 'ssh', label: 'Mosh (imported as SSH)', port: 22 }
 }
 
+const BAUDS = [300, 1200, 2400, 4800, 9600, 14400, 19200, 38400, 57600, 115200, 230400, 460800, 921600]
+
 /**
  * Parses MobaXterm.ini or an exported .mxtsessions file.
  * Bookmarks live in [Bookmarks], [Bookmarks_1], ... with SubRep=<folder path>.
@@ -35,7 +37,17 @@ export function parseMobaXterm(text: string): ImportResult {
       }
       const [host, port, user] = parts
       if (t.protocol === 'serial') {
-        result.hosts.push({ name, group, protocol: 'serial', host, source: 'mobaxterm' })
+        // The port is saved with its description, like "COM3  (USB Serial Port (COM3))".
+        const com = /COM\d+/i.exec(host ?? '')?.[0]?.toUpperCase() ?? host?.trim()
+        const baud = Number(port)
+        result.hosts.push({
+          name,
+          group,
+          protocol: 'serial',
+          host: com,
+          serial: { baudRate: BAUDS.includes(baud) ? baud : 9600, dataBits: 8, parity: 'none', stopBits: 1, flowControl: 'none' },
+          source: 'mobaxterm'
+        })
         continue
       }
       if (!host) {

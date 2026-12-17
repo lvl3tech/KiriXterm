@@ -51,12 +51,20 @@ export interface Host {
   shell?: string
   shellArgs?: string[]
   jumpHost?: string
+  /** Serial console settings (protocol 'serial'). The COM port is kept in `host`. */
+  serial?: SerialOptions
+  /** A shared credential whose password "Send enable password" types (for Cisco/Aruba enable mode). */
+  enableCredentialId?: string
+  /** This host's own values for settings that otherwise come from its folders or Settings. */
+  options?: HostOptions
   color?: string
   tags?: string[]
   /** Which app this was imported from, if any. */
   source?: ImportSource
   /** Import only: the shared credential named in a KiriXterm export. Not kept on stored hosts. */
   credentialName?: string
+  /** Import only: the enable-password credential named in a KiriXterm export. */
+  enableCredentialName?: string
 }
 
 /** A folder in the host tree. Folders nest through parentId. */
@@ -67,8 +75,54 @@ export interface Folder {
   color?: string
   order?: number
   /** Defaults that new hosts in this folder (and hosts with no value of their own) use. */
-  defaults?: { username?: string; credentialId?: string }
+  defaults?: { username?: string; credentialId?: string; enableCredentialId?: string; options?: HostOptions }
 }
+
+export type Parity = 'none' | 'even' | 'odd' | 'mark' | 'space'
+
+export interface SerialOptions {
+  baudRate: number
+  dataBits: 5 | 6 | 7 | 8
+  parity: Parity
+  stopBits: 1 | 1.5 | 2
+  flowControl: 'none' | 'rtscts' | 'xonxoff'
+}
+
+export const DEFAULT_SERIAL: SerialOptions = { baudRate: 9600, dataBits: 8, parity: 'none', stopBits: 1, flowControl: 'none' }
+
+/** Character sets for what a device sends and receives. */
+export const ENCODINGS = [
+  { id: 'utf-8', label: 'UTF-8' },
+  { id: 'latin1', label: 'Latin-1 (ISO-8859-1)' },
+  { id: 'windows-1252', label: 'Windows-1252' }
+] as const
+export type Encoding = (typeof ENCODINGS)[number]['id']
+
+/**
+ * Settings a host or folder can set for itself. Anything left out is taken from the folder above,
+ * then from Settings. Terminal look settings apply to the host's tabs only.
+ */
+export interface HostOptions {
+  keepaliveSec?: number
+  connectTimeoutSec?: number
+  /** TERM sent to SSH and Telnet servers, e.g. xterm-256color or vt100. */
+  terminalType?: string
+  encoding?: Encoding
+  /** What the Backspace key sends: DEL (^?) or ^H. */
+  backspace?: 'del' | 'ctrl-h'
+  /** Also offer old SSH algorithms (diffie-hellman-group1-sha1, ssh-rsa, CBC ciphers) for older devices. */
+  legacySsh?: boolean
+  /** Telnet and serial: answer Username/Password prompts with the saved login. */
+  autoLogin?: boolean
+  fontFamily?: string
+  fontSize?: number
+  lineHeight?: number
+  cursorStyle?: 'block' | 'bar' | 'underline'
+  scrollback?: number
+}
+
+/** Keys of HostOptions that change how the terminal looks, applied in the renderer. */
+export const TERMINAL_OPTION_KEYS = ['fontFamily', 'fontSize', 'lineHeight', 'cursorStyle', 'scrollback'] as const
 
 /** A reusable login: a username plus a saved password, or a key file. */
 export interface Credential {
@@ -167,6 +221,11 @@ export interface Settings {
   connectTimeoutSec: number
   defaultUsername: string
   offerSavePassword: boolean
+  terminalType: string
+  encoding: Encoding
+  backspace: 'del' | 'ctrl-h'
+  legacySsh: boolean
+  autoLogin: boolean
   // AI
   aiContextLines: number
   /** Agent tabs shown in the AI panel, in order. */
@@ -204,6 +263,11 @@ export const DEFAULT_SETTINGS: Settings = {
   connectTimeoutSec: 20,
   defaultUsername: '',
   offerSavePassword: true,
+  terminalType: 'xterm-256color',
+  encoding: 'utf-8',
+  backspace: 'del',
+  legacySsh: false,
+  autoLogin: true,
   aiContextLines: 60,
   agentTabs: ['claude', 'codex'],
   customAgents: []
@@ -216,6 +280,12 @@ export interface KiriApi {
     save(host: Host, password?: string): Promise<Host>
     remove(id: string): Promise<TrashEntry | undefined>
     move(id: string, folderId?: string, beforeId?: string): Promise<boolean>
+    /** The host's options after folder defaults and Settings are applied. */
+    effective(id: string): Promise<Required<HostOptions>>
+  }
+  serial: {
+    /** COM ports on this PC. */
+    ports(): Promise<{ path: string; label: string }[]>
   }
   folders: {
     list(): Promise<Folder[]>
@@ -265,6 +335,10 @@ export interface KiriApi {
     answerSave(sessionId: string, choice: 'save' | 'later' | 'never'): Promise<string | undefined>
     /** Take over a session handed to this window. */
     adopt(token: string): Promise<Adopted>
+    /** Types the host's enable password (from its enable credential) followed by Enter. Resolves to an error message, if any. */
+    sendEnable(sessionId: string): Promise<string | undefined>
+    /** Serial only: send a break signal (for ROMMON or boot menus). */
+    sendBreak(sessionId: string): Promise<void>
   }
   sftp: {
     list(sessionId: string, dir: string): Promise<{ path: string; entries: RemoteEntry[] }>

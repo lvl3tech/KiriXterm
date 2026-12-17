@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto'
 import { cancelChat, startChat } from './ai'
 import { detectLocal, envKeys, listModels } from './aiModels'
 import { detectSources, runImport } from './importers'
-import { openLocal, openSsh, sessionOps, sftpOps, type SshLogin } from './sessions'
+import { listSerialPorts, openLocal, openSerial, openSsh, openTelnet, sessionOps, sftpOps, type SshLogin } from './sessions'
 import { basename as baseName } from 'node:path'
 import { detectShells } from './shells'
 import { store } from './store'
@@ -107,6 +107,12 @@ function registerIpc() {
   ipcMain.handle('hosts:save', (_e, h: Host, pw?: string) => store.saveHost(h, pw))
   ipcMain.handle('hosts:remove', (_e, id: string) => store.removeHost(id))
   ipcMain.handle('hosts:move', (_e, id: string, folderId?: string, beforeId?: string) => store.moveHost(id, folderId, beforeId))
+  ipcMain.handle('hosts:effective', (_e, id: string) => {
+    const h = store.getHost(id)
+    if (!h) throw new Error('Host not found')
+    return store.effectiveOptions(h)
+  })
+  ipcMain.handle('serial:ports', () => listSerialPorts())
 
   ipcMain.handle('folders:list', () => store.listFolders())
   ipcMain.handle('folders:save', (_e, f: Folder) => store.saveFolder(f))
@@ -142,7 +148,7 @@ function registerIpc() {
       const pw = x.hostPasswords[orig]
       if (pw) hostPasswords[i] = pw
     })
-    return store.addMany(hosts, { hostPasswords, credentials: x.credentials, credSecrets: x.credSecrets })
+    return store.addMany(hosts, { hostPasswords, credentials: x.credentials, credSecrets: x.credSecrets, folders: x.folders })
   })
 
   // Export one host, a folder with everything in it, or the whole tree.
@@ -205,8 +211,21 @@ function registerIpc() {
     if (!host) throw new Error('Host not found')
     if (host.protocol === 'local')
       return openLocal(e.sender, { id: host.id, name: host.name, command: host.shell!, args: host.shellArgs ?? [] }, cols, rows)
-    if (host.protocol !== 'ssh') throw new Error(`${host.protocol} connections are not supported yet`)
     const settings = store.getSettings()
+    const eff = store.effectiveOptions(host)
+    if (host.protocol === 'telnet' || host.protocol === 'serial') {
+      const login = store.resolveLogin(host)
+      store.touchHost(host.id)
+      const opts = {
+        terminalType: eff.terminalType,
+        encoding: eff.encoding,
+        backspace: eff.backspace,
+        timeoutSec: eff.connectTimeoutSec,
+        autoLogin: eff.autoLogin ? { username: login.username || undefined, password: login.password } : undefined
+      }
+      return host.protocol === 'telnet' ? openTelnet(e.sender, host, opts, cols, rows) : openSerial(e.sender, host, opts)
+    }
+    if (host.protocol !== 'ssh') throw new Error(`${host.protocol.toUpperCase()} connections are not supported yet`)
     const login = store.resolveLogin(host)
     const saveTo: SshLogin['saveTo'] = login.credential
       ? { kind: 'credential', id: login.credential.id, name: login.credential.name }
@@ -218,8 +237,12 @@ function registerIpc() {
       host,
       { username: login.username || settings.defaultUsername || undefined, password: login.password, keyPath: login.keyPath, saveTo },
       {
-        keepaliveSec: settings.keepaliveSec,
-        timeoutSec: settings.connectTimeoutSec,
+        keepaliveSec: eff.keepaliveSec,
+        timeoutSec: eff.connectTimeoutSec,
+        terminalType: eff.terminalType,
+        encoding: eff.encoding,
+        backspace: eff.backspace,
+        legacySsh: eff.legacySsh,
         onTypedPassword: (sid, password, replaced) => {
           // A saved password that stopped working is always worth offering to update.
           if (!replaced && (!settings.offerSavePassword || host.neverSavePassword)) return
@@ -266,6 +289,21 @@ function registerIpc() {
     sessionOps.close(id)
   })
   ipcMain.on('session:answer', (_e, id: string, t: string) => sessionOps.answer(id, t))
+  ipcMain.handle('session:sendEnable', (e, id: string): string | undefined => {
+    if (sessionOps.ownerOf(id) !== e.sender) return 'That tab is not in this window.'
+    const hostId = sessionOps.hostOf(id)
+    const host = hostId ? store.getHost(hostId) : undefined
+    if (!host) return 'Enable passwords work on saved hosts only.'
+    const { name, secret } = store.enableSecret(host)
+    if (!name) return 'This host has no enable password. Edit the host (or its folder) and pick one under "Enable password".'
+    if (!secret) return `The credential “${name}” has no saved password.`
+    // The secret goes straight to the device; the window never sees it.
+    sessionOps.write(id, secret + '\r')
+  })
+  ipcMain.handle('session:sendBreak', (e, id: string) => {
+    if (sessionOps.ownerOf(id) !== e.sender) throw new Error('That tab is not in this window.')
+    return sessionOps.sendBreak(id)
+  })
 
   ipcMain.handle('sftp:list', (_e, id: string, dir: string) => sftpOps.list(id, dir))
   ipcMain.handle('sftp:mkdir', (_e, id: string, path: string) => sftpOps.mkdir(id, path))

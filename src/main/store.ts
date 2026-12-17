@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { DEFAULT_SETTINGS, type Credential, type Folder, type Host, type Settings, type TrashEntry } from '@shared/types'
 import type { AiProvider } from '@shared/ai'
 import * as lib from './library'
+import type { KiriFolder } from './exporters'
 
 interface StoreFile extends lib.Library {
   version: 2
@@ -98,7 +99,12 @@ export const store = {
    */
   addMany: (
     hosts: Omit<Host, 'id'>[],
-    extras?: { hostPasswords?: Record<number, string>; credentials?: Omit<Credential, 'id'>[]; credSecrets?: Record<string, string> }
+    extras?: {
+      hostPasswords?: Record<number, string>
+      credentials?: Omit<Credential, 'id'>[]
+      credSecrets?: Record<string, string>
+      folders?: KiriFolder[]
+    }
   ): number =>
     change((s) => {
       const seen = new Set(s.hosts.map(key))
@@ -127,14 +133,27 @@ export const store = {
         s.credentials.push(cred)
         return cred.id
       }
+      // Folder settings from a KiriXterm file fill in what the matching folder here doesn't set yet.
+      for (const f of extras?.folders ?? []) {
+        const id = lib.ensureFolderPath(s, f.path)
+        const folder = id && s.folders.find((x) => x.id === id)
+        if (!folder) continue
+        folder.color ??= f.color
+        const d = (folder.defaults ??= {})
+        d.username ??= f.username
+        if (f.credential) d.credentialId ??= credByName(f.credential)
+        if (f.enableCredential) d.enableCredentialId ??= credByName(f.enableCredential)
+        if (f.options && !d.options) d.options = f.options
+      }
       let added = 0
-      hosts.forEach(({ group, credentialName, ...h }, i) => {
+      hosts.forEach(({ group, credentialName, enableCredentialName, ...h }, i) => {
         if (seen.has(key(h))) return
         const host: Host = {
           ...h,
           id: randomUUID(),
           folderId: group ? lib.ensureFolderPath(s, group) : h.folderId,
           credentialId: credentialName ? credByName(credentialName) : h.credentialId,
+          enableCredentialId: enableCredentialName ? credByName(enableCredentialName) : h.enableCredentialId,
           hasSavedPassword: false
         }
         const pw = extras?.hostPasswords?.[i]
@@ -180,6 +199,15 @@ export const store = {
         : { username, credential, password: secret }
     }
     return { username, password: store.getPassword(host.id), keyPath: host.keyPath }
+  },
+
+  effectiveOptions: (host: Host) => lib.effectiveOptions(load(), host, load().settings),
+  /** The password of the host's enable credential, if it has one. */
+  enableSecret(host: Host): { name?: string; secret?: string } {
+    const s = load()
+    const c = lib.resolveEnable(s, host)
+    if (!c) return {}
+    return { name: c.name, secret: s.credVault[c.id] ? decrypt(s.credVault[c.id]) : undefined }
   },
 
   // Folders

@@ -16,7 +16,22 @@ export function parsePuttyReg(text: string): ImportResult {
     const proto = (v.Protocol ?? 'ssh').toLowerCase()
     const hostField = v.HostName ?? ''
     if (proto === 'serial') {
-      result.hosts.push({ name, protocol: 'serial', host: v.SerialLine, source: 'putty' })
+      const parity = (['none', 'odd', 'even', 'mark', 'space'] as const)[Number(v.SerialParity ?? 0)] ?? 'none'
+      const flow = Number(v.SerialFlowControl ?? 1)
+      result.hosts.push({
+        name,
+        protocol: 'serial',
+        host: v.SerialLine,
+        serial: {
+          baudRate: Number(v.SerialSpeed) || 9600,
+          dataBits: ([5, 6, 7, 8].includes(Number(v.SerialDataBits)) ? Number(v.SerialDataBits) : 8) as 5 | 6 | 7 | 8,
+          parity,
+          // PuTTY stores stop bits in halves: 2 = 1, 3 = 1.5, 4 = 2.
+          stopBits: v.SerialStopHalfbits === '4' ? 2 : v.SerialStopHalfbits === '3' ? 1.5 : 1,
+          flowControl: flow === 2 ? 'rtscts' : flow === 1 ? 'xonxoff' : 'none'
+        },
+        source: 'putty'
+      })
       continue
     }
     if (!hostField) {

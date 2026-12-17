@@ -57,6 +57,22 @@ describe('export', () => {
     expect(extras.credentials[0]).toMatchObject({ name: 'netadmin', username: 'netadmin' })
   })
 
+  it('carries enable credentials and folder settings by name, not by id', () => {
+    const { l, idfs } = sample()
+    l.credentials.push({ id: 'c2', name: 'enable', kind: 'password' })
+    l.hosts[0].enableCredentialId = 'c2'
+    const f = l.folders.find((x) => x.id === idfs)!
+    f.color = '#f80'
+    f.defaults = { username: 'netadmin', options: { legacyAlgorithms: true } as never }
+    const text = toKiri(pickScope(l, { kind: 'all' }), l.credentials)
+    expect(text).not.toContain('"c2"')
+    const { result, extras } = parseKiri(text)
+    expect(result.hosts[0].enableCredentialName).toBe('enable')
+    expect(extras.folders).toEqual([
+      { path: 'TEAM 2 / ANTIOCH HS 93 / IDFS', color: '#f80', username: 'netadmin', options: { legacyAlgorithms: true } }
+    ])
+  })
+
   it('writes no passwords at all without a passphrase', () => {
     const { l } = sample()
     const text = toKiri(pickScope(l, { kind: 'all' }), l.credentials)

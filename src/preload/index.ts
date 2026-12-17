@@ -12,8 +12,10 @@ const api: KiriApi = {
     list: () => ipcRenderer.invoke('hosts:list'),
     save: (h, pw) => ipcRenderer.invoke('hosts:save', h, pw),
     remove: (id) => ipcRenderer.invoke('hosts:remove', id),
-    move: (id, folderId, beforeId) => ipcRenderer.invoke('hosts:move', id, folderId, beforeId)
+    move: (id, folderId, beforeId) => ipcRenderer.invoke('hosts:move', id, folderId, beforeId),
+    effective: (id) => ipcRenderer.invoke('hosts:effective', id)
   },
+  serial: { ports: () => ipcRenderer.invoke('serial:ports') },
   folders: {
     list: () => ipcRenderer.invoke('folders:list'),
     save: (f) => ipcRenderer.invoke('folders:save', f),
@@ -55,7 +57,9 @@ const api: KiriApi = {
     answerPrompt: (id, t) => ipcRenderer.send('session:answer', id, t),
     onOfferSave: (cb) => on('session:offerSave', cb),
     answerSave: (id, choice) => ipcRenderer.invoke('session:answerSave', id, choice),
-    adopt: (token) => ipcRenderer.invoke('session:adopt', token)
+    adopt: (token) => ipcRenderer.invoke('session:adopt', token),
+    sendEnable: (id) => ipcRenderer.invoke('session:sendEnable', id),
+    sendBreak: (id) => ipcRenderer.invoke('session:sendBreak', id)
   },
   sftp: {
     list: (id, dir) => ipcRenderer.invoke('sftp:list', id, dir),

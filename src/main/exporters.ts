@@ -15,6 +15,9 @@ interface Lib {
 
 export interface Picked {
   hosts: { host: Host; path: string[] }[]
+  /** The library and how many leading folders the paths drop, so folder settings can be exported too. */
+  lib: Pick<Lib, 'folders'>
+  base?: number
   /** "All hosts", a folder's name or a host's name. */
   label: string
 }
@@ -23,28 +26,39 @@ export function pickScope(lib: Lib, scope: ExportScope): Picked {
   const pathOf = (h: Host, base: number) => folderPath(lib, h.folderId).slice(base).map((f) => f.name)
   if (scope.kind === 'host') {
     const h = lib.hosts.find((x) => x.id === scope.id)
-    return { hosts: h ? [{ host: h, path: [] }] : [], label: h?.name ?? 'Host' }
+    return { hosts: h ? [{ host: h, path: [] }] : [], label: h?.name ?? 'Host', lib, base: 1e9 }
   }
   if (scope.kind === 'folder') {
     const f = lib.folders.find((x) => x.id === scope.id)
-    if (!f) return { hosts: [], label: 'Folder' }
+    if (!f) return { hosts: [], label: 'Folder', lib }
     const inside = folderTree(lib, f.id)
     // Keep the exported folder itself as the top level, so the file re-imports as that folder.
     const base = folderPath(lib, f.id).length - 1
-    return { hosts: lib.hosts.filter((h) => h.folderId && inside.has(h.folderId)).map((h) => ({ host: h, path: pathOf(h, base) })), label: f.name }
+    return { hosts: lib.hosts.filter((h) => h.folderId && inside.has(h.folderId)).map((h) => ({ host: h, path: pathOf(h, base) })), label: f.name, lib, base }
   }
-  return { hosts: lib.hosts.map((h) => ({ host: h, path: pathOf(h, 0) })), label: 'All hosts' }
+  return { hosts: lib.hosts.map((h) => ({ host: h, path: pathOf(h, 0) })), label: 'All hosts', lib, base: 0 }
 }
 
 // ---------- KiriXterm's own file ----------
 
 export const KIRI_KIND = 'kirixterm-export'
 
-interface KiriHost extends Omit<Host, 'id' | 'folderId' | 'credentialId' | 'hasSavedPassword' | 'lastUsed' | 'order'> {
+interface KiriHost extends Omit<Host, 'id' | 'folderId' | 'credentialId' | 'enableCredentialId' | 'hasSavedPassword' | 'lastUsed' | 'order'> {
   /** Folder path, "A / B". */
   group?: string
   /** Name of the shared credential the host uses. */
   credential?: string
+  /** Name of the credential that answers the enable prompt. */
+  enableCredential?: string
+}
+/** Folder settings worth carrying (color, default login, per-folder connection options), by path. */
+export interface KiriFolder {
+  path: string
+  color?: string
+  username?: string
+  credential?: string
+  enableCredential?: string
+  options?: NonNullable<Folder['defaults']>['options']
 }
 interface KiriCredential {
   name: string
@@ -63,6 +77,7 @@ export interface KiriFile {
   version: 1
   exportedAt: string
   hosts: KiriHost[]
+  folders?: KiriFolder[]
   credentials: KiriCredential[]
   /** Passwords, AES-256-GCM with a key from the export passphrase (scrypt). Absent unless asked for. */
   secrets?: { kdf: 'scrypt'; salt: string; iv: string; tag: string; data: string }
@@ -76,17 +91,35 @@ export function toKiri(
   credentials: Credential[],
   secrets?: { passphrase: string; hostPassword: (id: string) => string | undefined; credSecret: (id: string) => string | undefined }
 ): string {
-  const usedCreds = credentials.filter((c) => picked.hosts.some(({ host }) => host.credentialId === c.id))
+  const folderIds = new Set<string>()
+  const base = picked.base ?? 0
+  for (const { host } of picked.hosts) for (const f of folderPath(picked.lib, host.folderId).slice(base)) folderIds.add(f.id)
+  const folders = picked.lib.folders.filter((f) => folderIds.has(f.id))
+  const credIds = new Set<string>()
+  for (const { host } of picked.hosts) [host.credentialId, host.enableCredentialId].forEach((id) => id && credIds.add(id))
+  for (const f of folders) [f.defaults?.credentialId, f.defaults?.enableCredentialId].forEach((id) => id && credIds.add(id))
+  const usedCreds = credentials.filter((c) => credIds.has(c.id))
+  const credName = (id?: string) => (id ? usedCreds.find((c) => c.id === id)?.name : undefined)
   const hosts: KiriHost[] = picked.hosts.map(({ host, path }) => {
-    const { id: _i, folderId: _f, credentialId, hasSavedPassword: _p, lastUsed: _l, order: _o, group: _g, ...rest } = host
-    const cred = credentialId ? usedCreds.find((c) => c.id === credentialId) : undefined
-    return { ...rest, group: path.length ? path.join(' / ') : undefined, credential: cred?.name }
+    const { id: _i, folderId: _f, credentialId, enableCredentialId, hasSavedPassword: _p, lastUsed: _l, order: _o, group: _g, ...rest } = host
+    return { ...rest, group: path.length ? path.join(' / ') : undefined, credential: credName(credentialId), enableCredential: credName(enableCredentialId) }
   })
+  const kiriFolders: KiriFolder[] = folders
+    .map((f) => ({
+      path: folderPath(picked.lib, f.id).slice(base).map((x) => x.name).join(' / '),
+      color: f.color,
+      username: f.defaults?.username,
+      credential: credName(f.defaults?.credentialId),
+      enableCredential: credName(f.defaults?.enableCredentialId),
+      options: f.defaults?.options
+    }))
+    .filter((f) => f.color || f.username || f.credential || f.enableCredential || (f.options && Object.keys(f.options).length))
   const file: KiriFile = {
     kind: KIRI_KIND,
     version: 1,
     exportedAt: new Date().toISOString(),
     hosts,
+    folders: kiriFolders,
     credentials: usedCreds.map((c) => ({ name: c.name, username: c.username, kind: c.kind, keyPath: c.keyPath }))
   }
   if (secrets) {
@@ -115,6 +148,7 @@ export function isKiriFile(text: string) {
 /** What a KiriXterm file adds besides hosts: shared credentials and, if unlocked, passwords. */
 export interface KiriExtras {
   credentials: KiriCredential[]
+  folders: KiriFolder[]
   /** Index in result.hosts -> password. */
   hostPasswords: Record<number, string>
   credSecrets: Record<string, string>
@@ -129,7 +163,12 @@ export function parseKiri(text: string, passphrase?: string): { result: ImportRe
   }
   if (file?.kind !== KIRI_KIND || !Array.isArray(file.hosts)) throw new Error('This is not a KiriXterm export file.')
   const result: ImportResult = { source: 'kirixterm', hosts: [], skipped: [], hasSecrets: !!file.secrets }
-  const extras: KiriExtras = { credentials: Array.isArray(file.credentials) ? file.credentials : [], hostPasswords: {}, credSecrets: {} }
+  const extras: KiriExtras = {
+    credentials: Array.isArray(file.credentials) ? file.credentials : [],
+    folders: Array.isArray(file.folders) ? file.folders.filter((f) => f && typeof f.path === 'string') : [],
+    hostPasswords: {},
+    credSecrets: {}
+  }
   const index = new Map<number, number>()
   file.hosts.forEach((h, i) => {
     if (!h || typeof h.name !== 'string' || typeof h.protocol !== 'string') {
@@ -137,8 +176,8 @@ export function parseKiri(text: string, passphrase?: string): { result: ImportRe
       return
     }
     index.set(i, result.hosts.length)
-    const { credential, ...rest } = h
-    result.hosts.push({ ...rest, credentialName: credential, source: 'kirixterm' })
+    const { credential, enableCredential, ...rest } = h
+    result.hosts.push({ ...rest, credentialName: credential, enableCredentialName: enableCredential, source: 'kirixterm' })
   })
   if (file.secrets && passphrase) {
     let s: Secrets

@@ -181,7 +181,7 @@ code, kbd { font-family: var(--mono); font-size: 11px; background: var(--raised-
 .modal h2 { margin: 0 0 4px; font-size: 15px; }
 .modal label { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--muted); }
 .modal label input, .modal label select { color: var(--text); font-size: 13px; }
-.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
 .grid2 .narrow { max-width: 100px; }
 .hint { font-size: 11px; color: var(--muted); }
 .muted { color: var(--muted); font-weight: 400; }
@@ -410,3 +410,11 @@ body.resizing-x .xterm, body.resizing-y .xterm { pointer-events: none; }
 .choice .hint { font-size: 11.5px; }
 .unlock-row { display: flex; align-items: flex-end; gap: 8px; }
 .unlock-row label { flex: 1; }
+
+/* Advanced per-host / per-folder settings */
+.options-editor { display: flex; flex-direction: column; gap: 10px; border-top: 1px solid var(--line-2); padding-top: 10px; }
+.options-editor summary { cursor: default; color: var(--muted); font-size: 12px; margin-bottom: 6px; }
+.options-editor[open] summary { margin-bottom: 8px; }
+.options-editor > .hint { display: block; margin-bottom: 8px; }
+.grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.grid2 > label > select, .grid2 > label > input, .grid3 > label > select { width: 100%; min-width: 0; }

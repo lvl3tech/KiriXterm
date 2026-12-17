@@ -1,6 +1,11 @@
-import { useMemo, useState } from 'react'
-import type { AuthMethod, Credential, Folder, Host } from '@shared/types'
+import { useEffect, useMemo, useState } from 'react'
+import { DEFAULT_SERIAL, type AuthMethod, type Credential, type Folder, type Host, type Parity, type SerialOptions } from '@shared/types'
 import { buildTree, folderOptions } from '../tree'
+import { HostOptionsEditor } from './HostOptionsEditor'
+import { errText } from './ui'
+
+const BAUDS = [1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400]
+const DEFAULT_PORT: Partial<Record<Host['protocol'], number>> = { ssh: 22, telnet: 23 }
 
 export const COLORS = ['#0a84ff', '#30d158', '#ff9f0a', '#ff453a', '#bf5af2', '#64d2ff', '#ffd60a', '#8e8e93']
 
@@ -21,6 +26,34 @@ export function HostEditor({ host, folderId, folders, credentials, onSave, onClo
   const valid = h.name.trim() && h.host?.trim()
   const options = useMemo(() => folderOptions(buildTree(folders, [], 'name')), [folders])
   const cred = credentials.find((c) => c.id === h.credentialId)
+  const isSsh = h.protocol === 'ssh'
+  const isSerial = h.protocol === 'serial'
+  const network = h.protocol === 'ssh' || h.protocol === 'telnet' || h.protocol === 'serial'
+  const serial: SerialOptions = { ...DEFAULT_SERIAL, ...h.serial }
+  const setSerial = (p: Partial<SerialOptions>) => set('serial', { ...serial, ...p })
+  const [ports, setPorts] = useState<{ path: string; label: string }[]>([])
+  const [portsError, setPortsError] = useState<string>()
+  const loadPorts = () =>
+    window.kiri.serial
+      .ports()
+      .then((p) => {
+        setPorts(p)
+        setPortsError(undefined)
+      })
+      .catch((e: Error) => setPortsError(errText(e)))
+  useEffect(() => {
+    if (isSerial) loadPorts()
+  }, [isSerial])
+  const setProtocol = (p: Host['protocol']) =>
+    setH((x) => ({
+      ...x,
+      protocol: p,
+      // Keep a custom port; swap the standard one.
+      port: p === 'serial' ? undefined : !x.port || x.port === DEFAULT_PORT[x.protocol] ? DEFAULT_PORT[p] : x.port,
+      serial: p === 'serial' ? { ...DEFAULT_SERIAL, ...x.serial } : x.serial,
+      // A COM port isn't an address and the other way round.
+      host: (p === 'serial') !== (x.protocol === 'serial') ? '' : x.host
+    }))
 
   return (
     <div className="modal-backdrop" onMouseDown={onClose}>
@@ -38,16 +71,110 @@ export function HostEditor({ host, folderId, folders, credentials, onSave, onClo
           Name
           <input autoFocus value={h.name} onChange={(e) => set('name', e.target.value)} placeholder="Production web" />
         </label>
-        <div className="grid2">
-          <label>
-            Address
-            <input value={h.host ?? ''} onChange={(e) => set('host', e.target.value)} placeholder="10.0.0.5 or example.com" />
-          </label>
-          <label className="narrow">
-            Port
-            <input type="number" value={h.port ?? 22} onChange={(e) => set('port', Number(e.target.value))} />
-          </label>
-        </div>
+        {h.protocol !== 'local' && (
+          <div className="segmented">
+            {(['ssh', 'telnet', 'serial'] as const).map((p) => (
+              <button type="button" key={p} className={h.protocol === p ? 'on' : ''} onClick={() => setProtocol(p)}>
+                {p === 'ssh' ? 'SSH' : p === 'telnet' ? 'Telnet' : 'Serial console'}
+              </button>
+            ))}
+          </div>
+        )}
+        {!network && h.protocol !== 'local' && (
+          <div className="info-box">{h.protocol.toUpperCase()} connections aren't supported yet. Switch to SSH, Telnet or Serial to use this host now.</div>
+        )}
+        {h.protocol === 'telnet' && <div className="info-box">Telnet isn't encrypted: passwords cross the network in plain text. Use it for lab gear and devices without SSH.</div>}
+        {isSerial ? (
+          <>
+            <label>
+              COM port
+              <span className="num">
+                <input list="kiri-com-ports" value={h.host ?? ''} onChange={(e) => set('host', e.target.value.trim())} placeholder="COM3" />
+                <button type="button" className="btn small" onClick={loadPorts}>
+                  Refresh
+                </button>
+              </span>
+              <datalist id="kiri-com-ports">
+                {ports.map((p) => (
+                  <option key={p.path} value={p.path}>
+                    {p.label}
+                  </option>
+                ))}
+              </datalist>
+              <span className="hint">
+                {portsError
+                  ? `Couldn't list ports: ${portsError}`
+                  : ports.length
+                    ? 'Found: ' + ports.map((p) => p.label).join(', ')
+                    : 'No COM ports found. Plug in the console cable and press Refresh.'}
+              </span>
+            </label>
+            <div className="grid3">
+              <label>
+                Speed (baud)
+                <select value={serial.baudRate} onChange={(e) => setSerial({ baudRate: Number(e.target.value) })}>
+                  {[...new Set([...BAUDS, serial.baudRate])].sort((a, b) => a - b).map((b) => (
+                    <option key={b} value={b}>
+                      {b}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Data bits
+                <select value={serial.dataBits} onChange={(e) => setSerial({ dataBits: Number(e.target.value) as SerialOptions['dataBits'] })}>
+                  {[8, 7, 6, 5].map((b) => (
+                    <option key={b} value={b}>
+                      {b}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Parity
+                <select value={serial.parity} onChange={(e) => setSerial({ parity: e.target.value as Parity })}>
+                  {['none', 'even', 'odd', 'mark', 'space'].map((p) => (
+                    <option key={p} value={p}>
+                      {p[0].toUpperCase() + p.slice(1)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Stop bits
+                <select value={serial.stopBits} onChange={(e) => setSerial({ stopBits: Number(e.target.value) as SerialOptions['stopBits'] })}>
+                  {[1, 1.5, 2].map((b) => (
+                    <option key={b} value={b}>
+                      {b}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Flow control
+                <select value={serial.flowControl} onChange={(e) => setSerial({ flowControl: e.target.value as SerialOptions['flowControl'] })}>
+                  <option value="none">None</option>
+                  <option value="rtscts">Hardware (RTS/CTS)</option>
+                  <option value="xonxoff">Software (XON/XOFF)</option>
+                </select>
+              </label>
+            </div>
+            <span className="hint">Cisco and Aruba consoles use 9600 baud, 8 data bits, no parity, 1 stop bit, no flow control (9600 8N1). Newer Aruba CX switches use 115200.</span>
+          </>
+        ) : (
+          h.protocol !== 'local' && (
+            <div className="grid2">
+              <label>
+                Address
+                <input value={h.host ?? ''} onChange={(e) => set('host', e.target.value)} placeholder="10.0.0.5 or example.com" />
+              </label>
+              <label className="narrow">
+                Port
+                <input type="number" value={h.port ?? DEFAULT_PORT[h.protocol] ?? 22} onChange={(e) => set('port', Number(e.target.value))} />
+              </label>
+            </div>
+          )
+        )}
         <label>
           Folder
           <select value={h.folderId ?? ''} onChange={(e) => set('folderId', e.target.value || undefined)}>
@@ -84,7 +211,7 @@ export function HostEditor({ host, folderId, folders, credentials, onSave, onClo
                 Username
                 <input value={h.username ?? ''} onChange={(e) => set('username', e.target.value || undefined)} placeholder="root" />
               </label>
-              <label>
+              {isSsh && <label>
                 Authentication
                 <select value={h.auth ?? 'password'} onChange={(e) => set('auth', e.target.value as AuthMethod)}>
                   <option value="password">Password</option>
@@ -92,15 +219,15 @@ export function HostEditor({ host, folderId, folders, credentials, onSave, onClo
                   <option value="agent">SSH agent (Windows OpenSSH / Pageant)</option>
                   <option value="interactive">Keyboard-interactive</option>
                 </select>
-              </label>
+              </label>}
             </div>
-            {h.auth === 'key' && (
+            {isSsh && h.auth === 'key' && (
               <label>
                 Key file
                 <input value={h.keyPath ?? ''} onChange={(e) => set('keyPath', e.target.value)} placeholder="C:\Users\you\.ssh\id_ed25519" />
               </label>
             )}
-            {(h.auth ?? 'password') === 'password' && (
+            {(!isSsh || (h.auth ?? 'password') === 'password') && (
               <label>
                 Password {h.hasSavedPassword && <span className="muted">(saved, leave blank to keep)</span>}
                 <input type="password" value={pw ?? ''} onChange={(e) => setPw(e.target.value)} placeholder={h.hasSavedPassword ? '••••••••' : 'Ask when connecting'} />
@@ -115,6 +242,23 @@ export function HostEditor({ host, folderId, folders, credentials, onSave, onClo
             )}
           </>
         )}
+        {network && (
+          <label>
+            Enable password
+            <select value={h.enableCredentialId ?? ''} onChange={(e) => set('enableCredentialId', e.target.value || undefined)}>
+              <option value="">{h.folderId ? 'From the folder, if it has one' : 'None'}</option>
+              {credentials
+                .filter((c) => c.kind === 'password')
+                .map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+            </select>
+            <span className="hint">Press Ctrl+Shift+E in the tab to type it after “enable”. Add one in Settings › Credentials (the username can be left empty).</span>
+          </label>
+        )}
+        {network && <HostOptionsEditor value={h.options} onChange={(o) => set('options', o)} />}
         <div className="colors">
           {COLORS.map((c) => (
             <button type="button" key={c} className={h.color === c ? 'sel' : ''} style={{ background: c }} onClick={() => set('color', h.color === c ? undefined : c)} />
@@ -220,7 +364,21 @@ export function FolderEditor({
             </select>
           </label>
         </div>
-        <span className="hint">Hosts (and subfolders) without their own username or credential use these.</span>
+        <label>
+          Enable password
+          <select value={defaults.enableCredentialId ?? ''} onChange={(e) => setF({ ...f, defaults: { ...defaults, enableCredentialId: e.target.value || undefined } })}>
+            <option value="">None</option>
+            {credentials
+              .filter((c) => c.kind === 'password')
+              .map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+          </select>
+        </label>
+        <span className="hint">Hosts (and subfolders) without their own username, credential or enable password use these.</span>
+        <HostOptionsEditor value={defaults.options} onChange={(o) => setF({ ...f, defaults: { ...defaults, options: o } })} />
         <div className="colors">
           {COLORS.map((c) => (
             <button type="button" key={c} className={f.color === c ? 'sel' : ''} style={{ background: c }} onClick={() => setF({ ...f, color: f.color === c ? undefined : c })} />

@@ -3,7 +3,16 @@ import type { Terminal } from '@xterm/xterm'
 /** Live xterm instances by tab id, so the AI panel can read output and insert commands. */
 export const terminals = new Map<
   string,
-  { term: Terminal; sessionId?: string; paste?: (text: string) => void; serialize?: () => string }
+  {
+    term: Terminal
+    sessionId?: string
+    paste?: (text: string) => void
+    serialize?: () => string
+    /** Types the host's enable password (it never reaches this window). */
+    sendEnable?: () => void
+    /** Serial: sends a break. */
+    sendBreak?: () => void
+  }
 >()
 
 /** Tabs moving to another window: closing them here must not end their session. */

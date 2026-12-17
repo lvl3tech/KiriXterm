@@ -4,8 +4,12 @@ import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, posix } from 'node:path'
 import { Client, type ClientChannel, type ConnectConfig, type SFTPWrapper } from 'ssh2'
-import type { Host, RemoteEntry, SessionStatus, ShellProfile } from '@shared/types'
+import { createConnection } from 'node:net'
+import { DEFAULT_SERIAL, type Encoding, type Host, type RemoteEntry, type SessionStatus, type ShellProfile } from '@shared/types'
+import { makeAutoLogin } from './autologin'
+import { makeCodec } from './codec'
 import { checkHostKey, fingerprint, trustHostKey } from './knownHosts'
+import { TelnetProtocol } from './telnet'
 
 interface Session {
   write(data: string): void
@@ -15,6 +19,10 @@ interface Session {
   answer?: (text: string) => void
   /** SSH sessions only: opens (once) and returns an SFTP channel on the same connection. */
   sftp?: () => Promise<SFTPWrapper>
+  /** Serial sessions only: sends a break signal. */
+  sendBreak?: () => Promise<void>
+  /** The saved host this session was opened for. */
+  hostId?: string
 }
 
 const sessions = new Map<string, Session>()
@@ -90,6 +98,11 @@ export interface SshLogin {
 export interface SshOptions {
   keepaliveSec: number
   timeoutSec: number
+  terminalType?: string
+  encoding?: Encoding
+  backspace?: 'del' | 'ctrl-h'
+  /** Also offer old algorithms that older network devices need. */
+  legacySsh?: boolean
   /** Called after a successful login that used a password the user typed. */
   onTypedPassword?: (sessionId: string, password: string, replacedSaved: boolean) => void
 }
@@ -98,6 +111,7 @@ export function openSsh(wc: WebContents, host: Host, login: SshLogin, opts: SshO
   const password = login.password
   const id = randomUUID()
   const emit = emitter(wc, id)
+  const codec = makeCodec(opts.encoding, opts.backspace)
   const conn = new Client()
   let stream: ClientChannel | undefined
   const pendingAnswers: ((s: string) => void)[] = []
@@ -110,7 +124,8 @@ export function openSsh(wc: WebContents, host: Host, login: SshLogin, opts: SshO
     })
 
   const session: Session = {
-    write: (d) => stream?.write(d),
+    hostId: host.id,
+    write: (d) => stream?.write(codec.encode(d)),
     resize: (c, r) => stream?.setWindow(r, c, 0, 0),
     close: () => conn.end(),
     answer: (t) => pendingAnswers.shift()?.(t),
@@ -133,6 +148,7 @@ export function openSsh(wc: WebContents, host: Host, login: SshLogin, opts: SshO
     readyTimeout: Math.max(5, opts.timeoutSec) * 1000,
     keepaliveInterval: opts.keepaliveSec > 0 ? opts.keepaliveSec * 1000 : 0
   }
+  if (opts.legacySsh) cfg.algorithms = legacyAlgorithms()
   const keyPath = login.keyPath && (host.auth === 'key' || login.saveTo?.kind === 'credential') ? login.keyPath : undefined
   if (keyPath) {
     try {
@@ -215,16 +231,16 @@ export function openSsh(wc: WebContents, host: Host, login: SshLogin, opts: SshO
   conn.on('ready', () => {
     if (typedPassword) opts.onTypedPassword?.(id, typedPassword, triedSaved)
     typedPassword = undefined
-    conn.shell({ term: 'xterm-256color', cols, rows }, (err, s) => {
+    conn.shell({ term: opts.terminalType || 'xterm-256color', cols, rows }, (err, s) => {
       if (err) return emit.status('error', err.message)
       stream = s
       emit.status('connected')
-      s.on('data', (d: Buffer) => emit.data(d.toString('utf8')))
-      s.stderr.on('data', (d: Buffer) => emit.data(d.toString('utf8')))
+      s.on('data', (d: Buffer) => emit.data(codec.decode(d)))
+      s.stderr.on('data', (d: Buffer) => emit.data(codec.decode(d)))
       s.on('close', () => conn.end())
     })
   })
-  conn.on('error', (e) => emit.status('error', e.message))
+  conn.on('error', (e) => emit.status('error', explainSshError(e.message, !!opts.legacySsh)))
   conn.on('close', () => {
     emit.status('closed')
     sessions.delete(id)
@@ -236,11 +252,186 @@ export function openSsh(wc: WebContents, host: Host, login: SshLogin, opts: SshO
   return id
 }
 
+/**
+ * Old algorithms that many switches, routers and firewalls still need (older IOS, ASA, ProCurve).
+ * They go after the modern ones, so a device that supports both still gets the modern ones.
+ */
+function legacyAlgorithms(): ConnectConfig['algorithms'] {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const c = require('ssh2/lib/protocol/constants') as Record<string, string[]>
+  const only = (names: string[], supported: string[]) => names.filter((n) => supported.includes(n))
+  return {
+    kex: { append: only(['diffie-hellman-group14-sha1', 'diffie-hellman-group-exchange-sha1', 'diffie-hellman-group1-sha1'], c.SUPPORTED_KEX) },
+    serverHostKey: { append: only(['ssh-rsa', 'ssh-dss'], c.SUPPORTED_SERVER_HOST_KEY) },
+    cipher: { append: only(['aes128-cbc', 'aes192-cbc', 'aes256-cbc', '3des-cbc'], c.SUPPORTED_CIPHER) },
+    hmac: { append: only(['hmac-sha1', 'hmac-md5', 'hmac-sha1-96'], c.SUPPORTED_MAC) }
+  } as ConnectConfig['algorithms']
+}
+
+/** Points at the legacy setting when a device and Kiri share no algorithm. */
+export function explainSshError(message: string, legacyOn: boolean): string {
+  if (!legacyOn && /no matching|handshake failed|unsupported/i.test(message))
+    return `${message}. This device may need older encryption: edit the host (or its folder) and turn on "Allow older SSH algorithms".`
+  return message
+}
+
+export interface PlainLogin {
+  username?: string
+  password?: string
+}
+
+export interface StreamOptions {
+  terminalType?: string
+  encoding?: Encoding
+  backspace?: 'del' | 'ctrl-h'
+  timeoutSec?: number
+  /** Answer Username/Password prompts with this login. */
+  autoLogin?: PlainLogin
+}
+
+/** Telnet: plain TCP with option negotiation. Nothing is encrypted, so it's for lab and legacy gear. */
+export function openTelnet(wc: WebContents, host: Host, opts: StreamOptions, cols: number, rows: number) {
+  const id = randomUUID()
+  const emit = emitter(wc, id)
+  const codec = makeCodec(opts.encoding, opts.backspace)
+  const port = host.port || 23
+  const sock = createConnection({ host: host.host!, port })
+  sock.setTimeout(Math.max(5, opts.timeoutSec ?? 20) * 1000)
+  const telnet = new TelnetProtocol((b) => sock.write(b), opts.terminalType || 'xterm-256color')
+  telnet.resize(cols, rows)
+  const write = (d: string) => sock.writable && sock.write(telnet.encode(codec.encode(d)))
+  const auto = opts.autoLogin ? makeAutoLogin(opts.autoLogin, write) : undefined
+  let connected = false
+
+  sessions.set(id, {
+    hostId: host.id,
+    write,
+    resize: (c, r) => telnet.resize(c, r),
+    close: () => sock.destroy()
+  })
+  sock.on('connect', () => {
+    connected = true
+    sock.setTimeout(0)
+    emit.status('connected')
+    telnet.start()
+  })
+  sock.on('data', (chunk: Buffer) => {
+    const text = codec.decode(telnet.receive(chunk))
+    if (text) {
+      emit.data(text)
+      auto?.see(text)
+    }
+  })
+  sock.on('timeout', () => {
+    if (!connected) sock.destroy(new Error(`No answer from ${host.host}:${port}`))
+  })
+  sock.on('error', (e) => emit.status('error', e.message))
+  sock.on('close', () => {
+    emit.status('closed', connected ? 'Connection closed' : undefined)
+    sessions.delete(id)
+    owners.delete(id)
+  })
+  emit.status('connecting', `Connecting to ${host.host}:${port} (Telnet)`)
+  return id
+}
+
+/** COM ports on this PC, for the host editor's picker. */
+export async function listSerialPorts(): Promise<{ path: string; label: string }[]> {
+  const { SerialPort } = await import('serialport')
+  const ports = await SerialPort.list()
+  return ports.map((p) => ({
+    path: p.path,
+    label: [p.path, p.friendlyName?.replace(/\s*\(COM\d+\)$/, '') || p.manufacturer].filter(Boolean).join(' · ')
+  }))
+}
+
+/** A serial console on a COM port (USB console cable, console server port, ...). */
+export async function openSerial(wc: WebContents, host: Host, opts: StreamOptions) {
+  // serialport is a native module with prebuilt binaries; load it lazily like node-pty.
+  const { SerialPort } = await import('serialport')
+  const id = randomUUID()
+  const emit = emitter(wc, id)
+  const codec = makeCodec(opts.encoding, opts.backspace)
+  const so = { ...DEFAULT_SERIAL, ...host.serial }
+  const path = (host.host ?? '').trim()
+  if (!path) throw new Error('Pick a COM port for this host first.')
+  const port = new SerialPort({
+    path,
+    baudRate: so.baudRate,
+    dataBits: so.dataBits,
+    parity: so.parity,
+    stopBits: so.stopBits,
+    rtscts: so.flowControl === 'rtscts',
+    xon: so.flowControl === 'xonxoff',
+    xoff: so.flowControl === 'xonxoff',
+    autoOpen: false
+  })
+  const write = (d: string) => port.isOpen && port.write(codec.encode(d))
+  const auto = opts.autoLogin ? makeAutoLogin(opts.autoLogin, write) : undefined
+  let opened = false
+
+  sessions.set(id, {
+    hostId: host.id,
+    write,
+    resize: () => {},
+    close: () => (port.isOpen ? port.close() : finish()),
+    sendBreak: () =>
+      new Promise<void>((resolve, reject) =>
+        port.set({ brk: true }, (e) => {
+          if (e) return reject(e)
+          setTimeout(() => port.set({ brk: false }, () => resolve()), 300)
+        })
+      )
+  })
+  const finish = (message?: string) => {
+    if (!sessions.has(id)) return
+    emit.status('closed', message)
+    sessions.delete(id)
+    owners.delete(id)
+  }
+  port.on('data', (chunk: Buffer) => {
+    const text = codec.decode(chunk)
+    emit.data(text)
+    auto?.see(text)
+  })
+  port.on('close', (err: Error & { disconnected?: boolean }) =>
+    finish(err?.disconnected ? `${path} was unplugged` : opened ? `${path} closed` : undefined)
+  )
+  port.on('error', (e) => emit.status('error', e.message))
+
+  emit.status('connecting', `Opening ${path} at ${so.baudRate} baud`)
+  port.open((err) => {
+    if (err) {
+      emit.status('error', serialHint(path, err.message))
+      sessions.delete(id)
+      owners.delete(id)
+      return
+    }
+    opened = true
+    emit.status('connected')
+    // Wake the console so its prompt shows.
+    setTimeout(() => write('\r'), 150)
+  })
+  return id
+}
+
+function serialHint(path: string, message: string) {
+  if (/access denied|busy|in use/i.test(message)) return `${path} is in use by another program (close PuTTY, MobaXterm or SecureCRT if they have it open).`
+  if (/file not found|cannot find|no such file/i.test(message)) return `${path} isn't connected. Plug in the console cable, or pick another port in the host's settings.`
+  return `Could not open ${path}: ${message}`
+}
+
 export const sessionOps = {
   write: (id: string, d: string) => sessions.get(id)?.write(d),
   resize: (id: string, c: number, r: number) => sessions.get(id)?.resize(c, r),
   close: (id: string) => sessions.get(id)?.close(),
   answer: (id: string, t: string) => sessions.get(id)?.answer?.(t),
+  hostOf: (id: string) => sessions.get(id)?.hostId,
+  sendBreak: async (id: string) => {
+    const s = sessions.get(id)
+    if (!s?.sendBreak) throw new Error('Break is only available on serial connections.')
+    await s.sendBreak()
+  },
   closeAll: () => sessions.forEach((s) => s.close()),
   exists: (id: string) => sessions.has(id),
   /** The window a session currently reports to. */
