@@ -1,15 +1,10 @@
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } from 'electron'
 import { existsSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { AI_INTEGRATIONS_ENABLED } from '@shared/features'
-import { AI_PRESETS, type AiProvider, type ChatMessage } from '@shared/ai'
-import { agentStatus, ensureNpmOnPath, findAgent, shellFor } from './agents'
 import type { Credential, ExportFormat, ExportScope, Folder, Handoff, Host, ImportSource, LocalTunnel, SaveOffer, Settings } from '@shared/types'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { EXT as EXPORT_EXT, parseKiri, pickScope, toCsv, toKiri, toMobaXterm, toOpenSsh, type KiriExtras } from './exporters'
 import { randomUUID } from 'node:crypto'
-import { cancelChat, startChat } from './ai'
-import { detectLocal, envKeys, listModels } from './aiModels'
 import { detectSources, runImport } from './importers'
 import { listSerialPorts, openLocal, openSerial, openSsh, openTelnet, sendPaced, sessionOps, sftpOps, tunnelsFor, type Hop, type SshLogin } from './sessions'
 import { runLoginScript } from './loginScript'
@@ -18,6 +13,7 @@ import { forgetHostKey, listKnownHosts } from './knownHosts'
 import { parseProxyJump } from './library'
 import { basename as baseName } from 'node:path'
 import { detectShells } from './shells'
+import { chooseUserDataDir } from './dataDir'
 import { store } from './store'
 import { folderPath } from './library'
 import { expandPath, logFilePath } from './sessionLog'
@@ -25,55 +21,10 @@ import { homedir, release as osRelease } from 'node:os'
 import { desktop } from './desktop'
 import { lock } from './lock'
 import { autoBackup, backupNow, listBackups, readBackup, restoreBackup } from './backup'
-import { McpServer } from './mcp'
-import { agentLaunch } from './agentLaunch'
 import { checkForUpdate, type UpdateInfo } from './updates'
 
 let win: BrowserWindow | undefined
 let lastUpdate: UpdateInfo | undefined
-
-/** Agents (Claude Code, Codex…) reach KiriXterm through this local MCP server when it is turned on. */
-const mcp = new McpServer({
-  version: app.getVersion(),
-  tabs: () =>
-    sessionOps.list().map((x) => {
-      const h = x.hostId ? store.getHost(x.hostId) : undefined
-      return {
-        session_id: x.id,
-        name: h?.name ?? 'Local shell',
-        protocol: h?.protocol ?? 'local',
-        address: h?.host ? `${h.username ? h.username + '@' : ''}${h.host}${h.port ? ':' + h.port : ''}` : undefined,
-        status: x.status
-      }
-    }),
-  hosts: (filter) => {
-    const folders = new Map(store.listFolders().map((f) => [f.id, f]))
-    const path = (id?: string): string => {
-      const f = id ? folders.get(id) : undefined
-      return f ? [path(f.parentId), f.name].filter(Boolean).join(' / ') : ''
-    }
-    const n = filter?.toLowerCase()
-    return store
-      .listHosts()
-      .filter((h) => h.protocol !== 'local')
-      .map((h) => ({ name: h.name, folder: path(h.folderId), protocol: h.protocol, address: `${h.host ?? ''}${h.port ? ':' + h.port : ''}` }))
-      .filter((h) => !n || `${h.name} ${h.folder} ${h.address}`.toLowerCase().includes(n))
-  },
-  output: (id) => (sessionOps.exists(id) ? sessionOps.tail(id) : undefined),
-  suggest: ({ sessionId, command, reason, agent }) => {
-    const wc = sessionOps.ownerOf(sessionId)
-    if (!wc || wc.isDestroyed()) return false
-    const h = sessionOps.hostOf(sessionId)
-    wc.send('mcp:suggest', { id: randomUUID(), sessionId, command, reason, agent, host: h ? store.getHost(h)?.name : undefined })
-    return true
-  }
-})
-
-async function applyMcp(on: boolean) {
-  on = AI_INTEGRATIONS_ENABLED && on
-  if (on && !mcp.running) await mcp.start().catch(() => undefined)
-  if (!on && mcp.running) mcp.stop()
-}
 
 async function runUpdateCheck(force = false): Promise<UpdateInfo | undefined> {
   const channel = store.getSettings().updateChannel
@@ -98,7 +49,7 @@ const overlay = (dark: boolean) => ({
   height: 65
 })
 
-/** Passwords from an unlocked KiriXterm file, held until the user confirms the import. */
+/** Passwords from an unlocked KiriXshell file, held until the user confirms the import. */
 let pendingImport: { extras: KiriExtras; timer: NodeJS.Timeout } | undefined
 function clearPendingImport() {
   if (pendingImport) clearTimeout(pendingImport.timer)
@@ -179,7 +130,7 @@ function createWindow(detached?: { token: string; at?: { x: number; y: number } 
   return w
 }
 
-/** Where a host's (or a local tab's) logs go: its own folder, else Settings, else Documents\\KiriXterm\\Logs. */
+/** Where a host's (or a local tab's) logs go: its own folder, else Settings, else Documents\\KiriXshell\\Logs. */
 function logDirFor(host?: Host): string {
   const settings = store.getSettings()
   const dir = (host && store.effectiveOptions(host).logDir) || settings.logDir
@@ -243,7 +194,7 @@ function registerIpc() {
   ipcMain.handle('import:run', (_e, src: ImportSource, file?: string, passphrase?: string) => {
     clearPendingImport()
     if (src !== 'kirixterm') return runImport(src, file)
-    if (!file) throw new Error('Pick a .kirixterm file.')
+    if (!file) throw new Error('Pick a .kirixshell file.')
     const { result, extras } = parseKiri(readFileSync(file, 'utf8'), passphrase || undefined)
     // Unlocked passwords stay in memory only until the user imports or 10 minutes pass.
     pendingImport = { extras, timer: setTimeout(clearPendingImport, 10 * 60 * 1000) }
@@ -309,7 +260,7 @@ function registerIpc() {
     const r = await dialog.showOpenDialog(win!, {
       properties: ['openFile'],
       filters: [
-        { name: 'Session files', extensions: ['kirixterm', 'json', 'reg', 'ini', 'mxtsessions', 'ssh-config', 'yaml', 'yml', 'conf', 'config', 'xml'] },
+        { name: 'Session files', extensions: ['kirixshell', 'kirixterm', 'json', 'reg', 'ini', 'mxtsessions', 'ssh-config', 'yaml', 'yml', 'conf', 'config', 'xml'] },
         { name: 'All files', extensions: ['*'] }
       ]
     })
@@ -508,59 +459,7 @@ function startLoginScript(id: string, host: Host) {
   })
 }
 
-function registerAiIpc() {
-  ipcMain.handle('ai:providers', () => store.listAiProviders())
-  ipcMain.handle('ai:saveProvider', (_e, p: AiProvider, key?: string) => store.saveAiProvider(p, key))
-  ipcMain.handle('ai:removeProvider', (_e, id: string) => store.removeAiProvider(id))
-  ipcMain.handle('ai:models', (_e, p: AiProvider, key?: string) =>
-    listModels(p, key || (p.id ? store.getAiKey(p.id) : undefined))
-  )
-  ipcMain.handle('ai:detectLocal', () => detectLocal())
-  ipcMain.handle('ai:envKeys', () => envKeys())
-  ipcMain.handle('ai:importEnvKey', async (_e, env: string) => {
-    const preset = AI_PRESETS.find((p) => p.envVar === env)
-    const key = preset?.envVar && process.env[preset.envVar]?.trim()
-    if (!preset || !key) return undefined
-    const { keyUrl: _k, envVar: _v, local: _l, blurb: _b, ...base } = preset
-    return store.saveAiProvider({ ...base, id: '' }, key)
-  })
-
-  // MCP
-  ipcMain.handle('mcp:status', () => ({ running: mcp.running, url: mcp.url }))
-  ipcMain.handle('mcp:setupCommand', (_e, client: 'claude' | 'codex') => {
-    lock.guard()
-    if (!mcp.running) throw new Error('Turn on the MCP server first.')
-    return client === 'codex'
-      ? `codex -c mcp_servers.kirixterm.url=${mcp.url} -c mcp_servers.kirixterm.http_headers.Authorization="Bearer ${mcp.bearer}"`
-      : `claude mcp add --transport http kirixterm ${mcp.url} --header "Authorization: Bearer ${mcp.bearer}"`
-  })
-
-  ipcMain.handle('ai:chat', (e, providerId: string, messages: ChatMessage[]) => {
-    lock.guard()
-    const p = store.listAiProviders().find((x) => x.id === providerId)
-    if (!p) throw new Error('Pick an AI provider first.')
-    return startChat(e.sender, p, store.getAiKey(p.id), messages)
-  })
-  ipcMain.on('ai:cancel', (_e, id: string) => cancelChat(id))
-  ipcMain.handle('ai:openAgent', (e, agentId: string, cols: number, rows: number) => {
-    const agent = findAgent(agentId)
-    if (!agent) throw new Error('Unknown agent')
-    // npm installs CLIs as .cmd shims on Windows, so start them through cmd.exe.
-    const run = agentLaunch(agent.id, agent.command, { mcp, dataDir: store.dataDir() })
-    return openLocal(e.sender, shellFor(agent.id, agent.name, run.command, true), cols, rows, run.env)
-  })
-  ipcMain.handle('ai:agentStatus', (_e, agentId: string) => agentStatus(agentId))
-  ipcMain.handle('ai:installAgent', (e, agentId: string, cols: number, rows: number) => {
-    const agent = findAgent(agentId)
-    if (!agent?.pkg) throw new Error('This agent has no installer.')
-    // Only our own catalogue's package names reach the command line.
-    if (!/^@?[a-z0-9][\w.-]*(\/[\w.-]+)?$/i.test(agent.pkg)) throw new Error('Bad package name')
-    return openLocal(e.sender, shellFor('install-' + agent.id, 'Install ' + agent.name, `npm install -g ${agent.pkg}`, false), cols, rows)
-  })
-}
-
 function registerIpcRest() {
-  if (AI_INTEGRATIONS_ENABLED) registerAiIpc()
   ipcMain.handle('tunnels:list', (e, id: string) => {
     lock.guard()
     return tunnelsFor(e.sender, id).list()
@@ -603,7 +502,6 @@ function registerIpcRest() {
     }
     const next = store.setSettings(s)
     lock.apply()
-    await applyMcp(next.mcpServer)
     const problem = desktop.apply(next)
     if (problem) e.sender.send('app:notice', problem)
     return next
@@ -637,7 +535,7 @@ function registerIpcRest() {
     const w = BrowserWindow.fromWebContents(e.sender) ?? undefined
     const r = await dialog.showSaveDialog(w!, {
       title: 'Save a backup of KiriXshell',
-      defaultPath: `kirixterm-backup-${new Date().toISOString().slice(0, 10)}.json`,
+      defaultPath: `kirixshell-backup-${new Date().toISOString().slice(0, 10)}.json`,
       filters: [{ name: 'KiriXshell backup', extensions: ['json'] }]
     })
     return r.canceled || !r.filePath ? undefined : backupNow(store.filePath(), store.dataDir(), r.filePath)
@@ -686,7 +584,7 @@ function registerIpcRest() {
   // Moving tabs between windows. The session stays open; only the window it talks to changes.
   const checkHandoff = (h: Handoff) => {
     if (!sessionOps.exists(h.sessionId)) throw new Error('That session has already ended.')
-    if (!['host', 'local', 'agent', 'install'].includes(h.kind)) throw new Error('Bad tab kind')
+    if (!['host', 'local'].includes(h.kind)) throw new Error('Bad tab kind')
     return { sessionId: h.sessionId, title: String(h.title).slice(0, 200), kind: h.kind, target: String(h.target), snapshot: String(h.snapshot ?? '') }
   }
   ipcMain.handle('window:detach', (e, h: Handoff, at?: { x: number; y: number }) => {
@@ -727,11 +625,13 @@ function registerIpcRest() {
 }
 
 // One copy of the app: starting it again brings the running window forward (it may be in the tray).
+// Keep using KiriXshell's data folder if that is where the saved hosts and passwords are.
+const legacyData = chooseUserDataDir(app.getPath('appData'), app.getName())
+if (legacyData) app.setPath('userData', legacyData)
 if (!app.requestSingleInstanceLock()) app.quit()
 app.on('second-instance', () => desktop.show())
 
 app.whenReady().then(() => {
-  ensureNpmOnPath()
   registerIpc()
   registerIpcRest()
   desktop.init({
@@ -743,7 +643,6 @@ app.whenReady().then(() => {
   })
   createWindow()
   lock.init(() => store.getSettings())
-  void applyMcp(store.getSettings().mcpServer)
   // Daily backup check, and a daily look for a new release.
   const backupTick = () => {
     const s = store.getSettings()

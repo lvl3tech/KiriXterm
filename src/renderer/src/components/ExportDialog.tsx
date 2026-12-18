@@ -6,8 +6,8 @@ import { errText } from './ui'
 const FORMATS: { value: ExportFormat; label: string; hint: string }[] = [
   {
     value: 'kirixterm',
-    label: 'KiriXterm file (.kirixterm)',
-    hint: 'Imports back into KiriXterm on any PC with folders and shared credentials. Can include passwords.'
+    label: 'KiriXshell file (.kirixshell)',
+    hint: 'Imports back into KiriXshell on any PC with folders and shared credentials. Can include passwords.'
   },
   { value: 'mobaxterm', label: 'MobaXterm (.mxtsessions)', hint: 'For MobaXterm: Sessions › Import sessions from file. SSH, SFTP and Telnet hosts.' },
   { value: 'openssh', label: 'OpenSSH config', hint: 'For ssh, VS Code Remote-SSH and most other tools. SSH hosts only.' },

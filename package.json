@@ -17,7 +17,6 @@
     "dist:win:x64": "electron-vite build && electron-builder --win --x64 --publish never"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.22.0",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/addon-search": "^0.16.0",
     "@xterm/addon-serialize": "^0.14.0",
@@ -45,7 +44,7 @@
     "vite": "^8.4.4",
     "vitest": "^5.1.2"
   },
-  "author": "KiriXterm",
+  "author": "KiriXshell",
   "allowScripts": {
     "node-pty": true,
     "ssh2": false,

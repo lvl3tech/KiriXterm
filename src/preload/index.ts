@@ -87,24 +87,6 @@ const api: KiriApi = {
     get: () => ipcRenderer.invoke('settings:get'),
     set: (s) => ipcRenderer.invoke('settings:set', s)
   },
-  ai: {
-    providers: () => ipcRenderer.invoke('ai:providers'),
-    saveProvider: (p, k) => ipcRenderer.invoke('ai:saveProvider', p, k),
-    removeProvider: (id) => ipcRenderer.invoke('ai:removeProvider', id),
-    models: (p, key) => ipcRenderer.invoke('ai:models', p, key),
-    detectLocal: () => ipcRenderer.invoke('ai:detectLocal'),
-    envKeys: () => ipcRenderer.invoke('ai:envKeys'),
-    importEnvKey: (env) => ipcRenderer.invoke('ai:importEnvKey', env),
-    chat: (pid, msgs) => ipcRenderer.invoke('ai:chat', pid, msgs),
-    cancel: (id) => ipcRenderer.send('ai:cancel', id),
-    onChunk: (cb) => on('ai:chunk', cb),
-    onThinking: (cb) => on('ai:thinking', cb),
-    onDone: (cb) => on('ai:done', cb),
-    onError: (cb) => on('ai:error', cb),
-    openAgent: (id, c, r) => ipcRenderer.invoke('ai:openAgent', id, c, r),
-    agentStatus: (id) => ipcRenderer.invoke('ai:agentStatus', id),
-    installAgent: (id, c, r) => ipcRenderer.invoke('ai:installAgent', id, c, r)
-  },
   app: {
     saveTranscript: (title, text) => ipcRenderer.invoke('app:saveTranscript', title, text),
     openExternal: (url) => ipcRenderer.send('app:openExternal', url),
@@ -134,11 +116,6 @@ const api: KiriApi = {
     check: () => ipcRenderer.invoke('updates:check'),
     last: () => ipcRenderer.invoke('updates:last'),
     onAvailable: (cb) => on('app:update', cb)
-  },
-  mcp: {
-    status: () => ipcRenderer.invoke('mcp:status'),
-    setupCommand: (c) => ipcRenderer.invoke('mcp:setupCommand', c),
-    onSuggest: (cb) => on('mcp:suggest', cb)
   },
   window: {
     minimize: () => ipcRenderer.send('window:minimize'),

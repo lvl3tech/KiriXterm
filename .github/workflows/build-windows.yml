@@ -83,14 +83,14 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: KiriXterm-Windows-Setup
+          name: KiriXshell-Windows-Setup
           path: dist/*-x64.exe
           if-no-files-found: error
 
       - uses: actions/upload-artifact@v7
         if: ${{ !inputs.release_tag }}
         with:
-          name: KiriXterm-Windows-ARM64-Setup
+          name: KiriXshell-Windows-ARM64-Setup
           path: dist/*-arm64.exe
           if-no-files-found: error
 

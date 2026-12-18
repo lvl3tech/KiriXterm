@@ -1,5 +1,3 @@
-import { AI_INTEGRATIONS_ENABLED } from './features'
-
 /** Keyboard shortcuts the user can change in Settings, Keyboard. */
 export interface ShortcutAction {
   id: string
@@ -10,8 +8,8 @@ export interface ShortcutAction {
   scope: 'app' | 'terminal' | 'global'
 }
 
-const ALL_SHORTCUTS: ShortcutAction[] = [
-  { id: 'showHide', label: 'Show or hide KiriXterm (from any app)', key: '', scope: 'global' },
+export const SHORTCUTS: ShortcutAction[] = [
+  { id: 'showHide', label: 'Show or hide KiriXshell (from any app)', key: '', scope: 'global' },
   { id: 'palette', label: 'Connect to a host or open a shell', key: 'Ctrl+K', scope: 'app' },
   { id: 'settings', label: 'Open Settings', key: 'Ctrl+,', scope: 'app' },
   { id: 'newShell', label: 'New local shell', key: 'Ctrl+Shift+T', scope: 'app' },
@@ -19,10 +17,8 @@ const ALL_SHORTCUTS: ShortcutAction[] = [
   { id: 'nextTab', label: 'Next tab', key: 'Ctrl+Tab', scope: 'app' },
   { id: 'prevTab', label: 'Previous tab', key: 'Ctrl+Shift+Tab', scope: 'app' },
   { id: 'split', label: 'Split right', key: 'Ctrl+Shift+D', scope: 'app' },
-  { id: 'ai', label: 'Show or hide the AI panel', key: 'Ctrl+Shift+A', scope: 'app' },
   { id: 'sftp', label: 'Show or hide the file browser', key: 'Ctrl+Shift+F', scope: 'app' },
-  { id: 'askAi', label: 'Ask AI about the selection or recent output', key: 'Ctrl+Shift+X', scope: 'app' },
-  { id: 'lockNow', label: 'Lock KiriXterm now', key: 'Ctrl+Alt+L', scope: 'app' },
+  { id: 'lockNow', label: 'Lock KiriXshell now', key: 'Ctrl+Alt+L', scope: 'app' },
   { id: 'commandBar', label: 'Send to many tabs (command bar)', key: 'Ctrl+Shift+M', scope: 'app' },
   { id: 'enable', label: 'Type the enable password', key: 'Ctrl+Shift+E', scope: 'terminal' },
   { id: 'break', label: 'Send a serial break', key: 'Ctrl+Shift+B', scope: 'terminal' },
@@ -30,8 +26,6 @@ const ALL_SHORTCUTS: ShortcutAction[] = [
   { id: 'find', label: 'Find in the scrollback', key: 'Ctrl+Shift+H', scope: 'terminal' },
   { id: 'snippets', label: 'Run a snippet', key: 'Ctrl+Shift+S', scope: 'terminal' }
 ]
-
-export const SHORTCUTS = ALL_SHORTCUTS.filter((action) => AI_INTEGRATIONS_ENABLED || (action.id !== 'ai' && action.id !== 'askAi'))
 
 const NAMED: Record<string, string> = { ' ': 'Space', escape: 'Esc', arrowup: 'Up', arrowdown: 'Down', arrowleft: 'Left', arrowright: 'Right' }
 

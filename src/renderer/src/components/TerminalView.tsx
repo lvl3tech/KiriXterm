@@ -315,11 +315,7 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
         })
       : tab.kind === 'host'
         ? h.session.open(tab.target, cols, rows)
-        : tab.kind === 'agent'
-          ? h.ai.openAgent(tab.target, cols, rows)
-          : tab.kind === 'install'
-            ? h.ai.installAgent(tab.target, cols, rows)
-            : h.session.openLocal(tab.target, cols, rows)
+        : h.session.openLocal(tab.target, cols, rows)
     /** Where this session is being logged, if it is. */
     let logging: string | undefined
     const connect = (p: Promise<string>) => {

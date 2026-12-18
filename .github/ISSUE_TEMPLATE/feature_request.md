@@ -1,6 +1,6 @@
 ---
 name: Feature request
-about: Suggest something KiriXterm should do
+about: Suggest something KiriXshell should do
 labels: enhancement
 ---
 

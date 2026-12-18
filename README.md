@@ -1,10 +1,10 @@
 # KiriXshell
 
-This build combines the KiriXshell workspace design with the desktop features from KiriXterm 0.7.1 at commit `0aa0993e76dc54e7a66b28163c1764e81d2374ec`. It keeps local SSH tunnels and imports older KiriXshell session JSON files, including pinned host keys.
+This build combines the KiriXshell workspace design with the desktop features from KiriXshell 0.7.1 at commit `0aa0993e76dc54e7a66b28163c1764e81d2374ec`. It keeps local SSH tunnels and imports older KiriXshell session JSON files, including pinned host keys.
 
 Run `npm run dist:win:x64` on Windows to build `dist/KiriXshell-Setup-0.7.2-x64.exe`. To move sessions from the earlier KiriXshell build, export them from Settings and choose **KiriXshell session JSON** under **Import sessions**.
 
-## KiriXterm features
+## KiriXshell features
 
 The desktop client supports light and dark themes, native Windows window controls with Snap Layouts, and saved-session imports from other terminal clients.
 
@@ -29,7 +29,7 @@ The desktop client supports light and dark themes, native Windows window control
   - **Press Enter to reconnect** after a connection drops, in the same tab.
   - Serial sessions imported from PuTTY and SecureCRT keep their speed and line settings.
   - **Session logs**: `Ctrl+Shift+L` (or **Log** in the status bar) records a tab to a file; turn on automatic logging in
-    Settings, per folder or per host. Logs go to `Documents\KiriXterm\Logs\<folder>\<host>_<date>_<time>.log` by default
+    Settings, per folder or per host. Logs go to `Documents\KiriXshell\Logs\<folder>\<host>_<date>_<time>.log` by default
     (folder and file name pattern are configurable, `%USERPROFILE%` works). Logs are clean text with a timestamp per line:
     colors are stripped and erased pager prompts (`--More--`, `-- MORE --`) and corrected typing don't end up in the file.
     Right-click **Log** to show the file.
@@ -50,7 +50,7 @@ The desktop client supports light and dark themes, native Windows window control
 - **Saved hosts in nested folders** (imported paths like `Team 2 / Site / IDFS` become a real tree), with drag and drop,
   folder colours and login defaults, favorites, recent hosts, search, and a breadcrumb in the status bar showing where the
   current host lives. Hosts imported by older versions are converted automatically.
-- **Saved passwords**: after you type a password, KiriXterm offers to save it (Save / Not now / Never for this host), and
+- **Saved passwords**: after you type a password, KiriXshell offers to save it (Save / Not now / Never for this host), and
   offers to update it if a saved one stops working. **Shared credentials** let many hosts use one login. Everything secret is
   encrypted with Windows DPAPI (`safeStorage`), never plain text.
 - **Safe deletes**: every delete asks first (folders say what's inside and let you keep it), shows an **Undo** button, and goes
@@ -62,7 +62,7 @@ The desktop client supports light and dark themes, native Windows window control
   OpenSSH (`~/.ssh/config`, with `Include`), WinSCP (`WinSCP.ini` or registry) and SecureCRT (session folder).
   You preview and tick what to import; duplicates are skipped; nothing in the other app is changed.
 - **Export**: right-click a host or folder › Export, or use the export button above the host list for everything. Formats:
-  a KiriXterm file (re-imports with folders and shared credentials; saved passwords only if you choose to include them,
+  a KiriXshell file (re-imports with folders and shared credentials; saved passwords only if you choose to include them,
   encrypted with a passphrase you pick), MobaXterm `.mxtsessions`, OpenSSH config, or CSV.
 - **SFTP panel** (`Ctrl+Shift+F`) on the focused SSH tab's connection: browse, double-click to download, Upload button or
   drag files from Explorer, new folder.
@@ -91,7 +91,7 @@ The desktop client supports light and dark themes, native Windows window control
   host's tooltip, and the host filter searches them.
 - **Tray and hotkey**: an optional notification-area icon with recent hosts, close to tray, and a system-wide show/hide key
   (Settings › Keyboard shortcuts).
-- **Drop-down mode**: the show/hide key drops KiriXterm from the top of the screen, like a Quake console.
+- **Drop-down mode**: the show/hide key drops KiriXshell from the top of the screen, like a Quake console.
 
 - **App lock**: after an idle time, or when Windows locks, every window is covered until Windows Hello (face, fingerprint
   or PIN) unlocks it (`Ctrl+Shift+L` locks now). Connections stay up.
@@ -141,4 +141,4 @@ src/renderer/      React UI: sidebar, tabs, xterm.js terminals, import dialog, s
 src/shared/        Types shared by both sides
 ```
 
-Data lives in `%APPDATA%\KiriXterm\kirixterm.json` (hosts, settings, encrypted secrets) and `known_hosts.json`.
+Data lives in `%APPDATA%\KiriXshell\kirixterm.json` (hosts, settings, encrypted secrets) and `known_hosts.json`.

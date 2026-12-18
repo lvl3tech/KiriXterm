@@ -1,6 +1,6 @@
 ---
 name: Bug report
-about: Something in KiriXterm doesn't work as it should
+about: Something in KiriXshell doesn't work as it should
 labels: bug
 ---
 
@@ -12,7 +12,7 @@ labels: bug
 ## What I expected
 
 ## Diagnostics
-KiriXterm version (Settings > About):
+KiriXshell version (Settings > About):
 Windows version:
 
 Please don't paste passwords, private keys or full session logs. Remove host names or IPs you don't want public.

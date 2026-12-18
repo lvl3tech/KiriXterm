@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto'
 import type { Credential, Folder, FolderStats, Host, HostOptions, Settings, TrashEntry, TrashKind } from '@shared/types'
-import type { AiProvider } from '@shared/ai'
 
 /**
  * Pure functions over the saved library (hosts, folders, credentials, trash).
@@ -14,11 +13,9 @@ export interface TrashRecord extends TrashEntry {
     hosts?: Host[]
     folders?: Folder[]
     credential?: Credential
-    provider?: AiProvider
     /** Encrypted secrets that went with the deleted items, so a restore brings them back. */
     vault?: Record<string, string>
     credVault?: Record<string, string>
-    aiKeys?: Record<string, string>
     /** "Move contents up" folder deletes: what moved, so Undo can put it back. */
     movedHosts?: string[]
     movedFolders?: string[]
@@ -37,8 +34,6 @@ export interface Library {
   vault: Record<string, string>
   /** credential id -> encrypted password or passphrase */
   credVault: Record<string, string>
-  aiProviders: AiProvider[]
-  aiKeys: Record<string, string>
   trash: TrashRecord[]
 }
 
@@ -209,13 +204,6 @@ export function removeCredential(lib: Library, id: string): TrashRecord | undefi
   return addTrash(lib, 'credential', c.name, { credential: c, credVault: take(lib.credVault, [id]), usedBy, enableFor }, n ? `Used by ${plural(n, 'host')}` : undefined)
 }
 
-export function removeAiProvider(lib: Library, id: string): TrashRecord | undefined {
-  const p = lib.aiProviders.find((x) => x.id === id)
-  if (!p) return
-  lib.aiProviders = lib.aiProviders.filter((x) => x.id !== id)
-  return addTrash(lib, 'aiProvider', p.name, { provider: p, aiKeys: take(lib.aiKeys, [id]) })
-}
-
 /** Puts a trash entry back. Anything whose folder no longer exists goes to the top level. */
 export function restore(lib: Library, trashId: string): boolean {
   const rec = lib.trash.find((t) => t.id === trashId)
@@ -252,11 +240,9 @@ export function restore(lib: Library, trashId: string): boolean {
       if (h && !h.enableCredentialId) h.enableCredentialId = p.credential.id
     }
   }
-  if (p.provider && !hasId(lib.aiProviders, p.provider.id)) lib.aiProviders.push(p.provider)
 
   Object.assign(lib.vault, p.vault)
   Object.assign(lib.credVault, p.credVault)
-  Object.assign(lib.aiKeys, p.aiKeys)
   lib.trash = lib.trash.filter((t) => t.id !== trashId)
   return true
 }

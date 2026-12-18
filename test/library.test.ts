@@ -9,8 +9,6 @@ function fresh(hosts: Partial<Host>[] = []): lib.Library {
     credentials: [],
     vault: {},
     credVault: {},
-    aiProviders: [],
-    aiKeys: {},
     trash: []
   }
 }
@@ -115,28 +113,6 @@ describe('library', () => {
     rec.deletedAt = Date.now() - 31 * 24 * 3600 * 1000
     expect(lib.purgeExpired(l)).toBe(true)
     expect(l.trash).toHaveLength(0)
-  })
-})
-
-import { chatModels, pickModel, AI_PRESETS } from '../src/shared/ai'
-import { friendlyAiError } from '../src/main/aiErrors'
-
-describe('AI helpers', () => {
-  const openai = AI_PRESETS.find((p) => p.name === 'OpenAI')!
-  it('picks a real chat model, not chat-latest or embeddings', () => {
-    const models = ['chat-latest', 'gpt-4o', 'gpt-5', 'gpt-5-mini', 'gpt-5.2', 'gpt-5.2-2026-01-01', 'text-embedding-3-large', 'tts-1', 'whisper-1']
-    expect(chatModels(models)).not.toContain('tts-1')
-    expect(pickModel(models, openai)).toBe('gpt-5.2')
-  })
-  it('explains an out-of-credits 429 in plain words with a billing link', () => {
-    const body = JSON.stringify({ error: { message: 'You have no credits remaining.', type: 'insufficient_quota', code: 'credit_balance_exhausted' } })
-    const e = friendlyAiError({ name: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: 'gpt-5' }, 429, body)
-    expect(e.message).toMatch(/out of API credits/)
-    expect(e.link?.url).toContain('billing')
-  })
-  it('explains a bad key', () => {
-    const e = friendlyAiError({ name: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: 'x' }, 401, '{"error":{"message":"Incorrect API key"}}')
-    expect(e.message).toMatch(/didn't accept the API key/)
   })
 })
 

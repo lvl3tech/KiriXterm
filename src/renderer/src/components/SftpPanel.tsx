@@ -14,7 +14,8 @@ export function SftpPanel({
   onClose,
   height,
   resizer,
-  requestFolderName
+  requestFolderName,
+  idleReason
 }: {
   sessionId?: string
   title: string
@@ -22,6 +23,8 @@ export function SftpPanel({
   height?: number
   resizer?: ReactNode
   requestFolderName?: () => Promise<string | undefined>
+  /** Why there is nothing to browse yet, shown in place of the file list. */
+  idleReason?: string
 }) {
   const [path, setPath] = useState('')
   const [pathInput, setPathInput] = useState('')
@@ -92,8 +95,10 @@ export function SftpPanel({
       <div className="sftp-bar">
         <div className="sftp-heading">
           <span className="sftp-heading-glyph"><FolderOpen size={17} /></span>
-          <div><h2>Remote Files</h2><p>{sessionId ? `SFTP · ${title}` : 'Open an SSH session to browse files'}</p></div>
+          <div><h2>Remote Files</h2><p>{sessionId ? `SFTP · ${title}` : 'Browse and transfer files over SSH'}</p></div>
         </div>
+        {sessionId && (
+          <>
         <button className="icon-btn" title="Refresh files" disabled={!sessionId} onClick={() => load(path)}>
           {loading ? <Loader2 size={14} className="spin" /> : <RefreshCw size={14} />}
         </button>
@@ -116,10 +121,14 @@ export function SftpPanel({
         <button className="btn small" disabled={!canTransfer} onClick={() => sessionId && run('Uploading…', () => s.upload(sessionId, path))}>
           <Upload size={13} /> Upload
         </button>
+          </>
+        )}
         <button className="icon-btn" title="Close file browser" onClick={onClose}>
           <X size={14} />
         </button>
       </div>
+      {sessionId && (
+        <>
       <div className="sftp-location">
         <button className="icon-btn" title="Up one folder" onClick={up} disabled={!path || loading}>
           <ArrowUp size={14} />
@@ -135,8 +144,10 @@ export function SftpPanel({
         />
       </div>
       <div className="sftp-columns" aria-hidden="true"><span>Name</span><span>Size</span><span>Modified</span><span /></div>
+        </>
+      )}
       {!sessionId ? (
-        <div className="sftp-empty">Focus an SSH tab to browse its files.</div>
+        <div className="sftp-empty idle"><FolderOpen size={22} /><strong>No files to show</strong><span>{idleReason ?? 'Open an SSH connection to browse its files.'}</span></div>
       ) : (
         <div className="sftp-list">
           {error && <div className="error">{error}</div>}
