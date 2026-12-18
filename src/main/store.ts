@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { DEFAULT_SETTINGS, type Credential, type Folder, type Host, type Settings, type TrashEntry } from '@shared/types'
 import { addArubaSnippets, ARUBA_SNIPPET_LIBRARY_VERSION } from '@shared/arubaSnippets'
 import * as lib from './library'
+import { applyBulk, bulkImpact, descendantFolders, type BulkRequest } from '@shared/bulk'
 import { storeFileIn } from './dataDir'
 import type { KiriFolder } from './exporters'
 
@@ -234,6 +235,24 @@ export const store = {
     }),
   folderStats: (id: string) => lib.folderStats(load(), id),
   removeFolder: (id: string, mode: 'moveUp' | 'all') => change((s) => entry(lib.removeFolder(s, id, mode))),
+  applyBulk: (req: BulkRequest) => change((s) => applyBulk(s, req)),
+  bulkImpact: (req: BulkRequest) => bulkImpact(load(), req),
+  /** Deletes the picked folders (with what is inside) and hosts in one go. Each lands in Recently deleted. */
+  removeBulk: (hostIds: string[], folderIds: string[]): TrashEntry[] =>
+    change((s) => {
+      const out: TrashEntry[] = []
+      const inside = descendantFolders(s.folders, folderIds)
+      // A folder below another picked folder goes with it.
+      for (const id of folderIds.filter((x) => !inside.has(x))) {
+        const e = entry(lib.removeFolder(s, id, 'all'))
+        if (e) out.push(e)
+      }
+      for (const id of hostIds) {
+        const e = entry(lib.removeHost(s, id))
+        if (e) out.push(e)
+      }
+      return out
+    }),
   moveFolder: (id: string, parentId?: string, beforeId?: string) => change((s) => lib.moveFolder(s, id, parentId, beforeId)),
 
   // Credentials

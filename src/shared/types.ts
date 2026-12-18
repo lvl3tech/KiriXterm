@@ -2,6 +2,7 @@ import type { ReportKind, SystemInfo } from './report'
 import type { Snippet } from './snippets'
 import { ARUBA_SNIPPETS } from './arubaSnippets'
 import type { HighlightRule } from './highlight'
+import type { BulkImpact, BulkRequest } from './bulk'
 import type { TermScheme } from './termSchemes'
 
 /** Offered after a login that used a typed password. */
@@ -473,6 +474,12 @@ export interface KiriApi {
     stats(id: string): Promise<FolderStats>
     remove(id: string, mode: 'moveUp' | 'all'): Promise<TrashEntry | undefined>
     move(id: string, parentId?: string, beforeId?: string): Promise<boolean>
+  }
+  bulk: {
+    apply(req: BulkRequest): Promise<BulkImpact>
+    /** What the request would change, without changing it. */
+    impact(req: BulkRequest): Promise<BulkImpact>
+    remove(hostIds: string[], folderIds: string[]): Promise<TrashEntry[]>
   }
   credentials: {
     list(): Promise<Credential[]>

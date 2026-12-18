@@ -661,3 +661,17 @@ button:not(:disabled) { cursor: pointer; }
 .scheme-swatch i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
 .profile-edit { display: flex; flex-direction: column; gap: 6px; padding: 10px; margin-bottom: 8px; border: 1px solid var(--line); border-radius: 10px; }
 .profile-edit textarea { width: 100%; font-family: var(--mono); font-size: 12px; }
+.bulk-modal { width: min(640px, 94vw); max-height: 88vh; display: flex; flex-direction: column; }
+.bulk-fields { overflow-y: auto; min-height: 0; margin: 10px 0; display: flex; flex-direction: column; gap: 6px; }
+.bulk-fields details { border: 1px solid var(--line); border-radius: 9px; padding: 6px 10px; }
+.bulk-fields summary { cursor: pointer; font-weight: 600; font-size: 12.5px; padding: 3px 0; }
+.bulk-row { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(0, 1.2fr); gap: 10px; align-items: center; padding: 4px 0; }
+.bulk-row:not(.on) { grid-template-columns: 1fr; }
+.bulk-row input:not([type=checkbox]), .bulk-row select { width: 100%; }
+.bulk-impact { padding: 8px 10px; border-radius: 8px; background: var(--raised); }
+.card.selected, .folder-row.selected { background: color-mix(in srgb, var(--accent) 16%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent); }
+.sel-box { flex: none; accent-color: var(--accent); }
+.select-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 10px; border-top: 1px solid var(--line); background: var(--raised); font-size: 12px; }
+.select-bar .grow { flex: 1; min-width: 90px; font-weight: 600; }
+.select-bar .btn { padding: 3px 8px; font-size: 12px; }
+.title-actions button.on { color: var(--accent); }

@@ -15,6 +15,7 @@ import { basename as baseName } from 'node:path'
 import { detectShells } from './shells'
 import { loadPacks } from './extensions'
 import { chooseUserDataDir } from './dataDir'
+import type { BulkRequest } from '@shared/bulk'
 import { store } from './store'
 import { folderPath } from './library'
 import { expandPath, logFilePath } from './sessionLog'
@@ -192,6 +193,10 @@ function registerIpc() {
   ipcMain.handle('folders:stats', (_e, id: string) => store.folderStats(id))
   ipcMain.handle('folders:remove', (_e, id: string, mode: 'moveUp' | 'all') => store.removeFolder(id, mode === 'all' ? 'all' : 'moveUp'))
   ipcMain.handle('folders:move', (_e, id: string, parentId?: string, beforeId?: string) => store.moveFolder(id, parentId, beforeId))
+
+  ipcMain.handle('bulk:apply', (_e, req: BulkRequest) => store.applyBulk(req))
+  ipcMain.handle('bulk:impact', (_e, req: BulkRequest) => store.bulkImpact(req))
+  ipcMain.handle('bulk:remove', (_e, hostIds: string[], folderIds: string[]) => store.removeBulk(hostIds, folderIds))
 
   ipcMain.handle('credentials:list', () => store.listCredentials())
   ipcMain.handle('credentials:save', (_e, c: Credential, secret?: string) => store.saveCredential(c, secret))
