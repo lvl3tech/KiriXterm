@@ -38,6 +38,10 @@ export function friendlyAiError(p: Pick<AiProvider, 'baseUrl' | 'name' | 'model'
   const billing = preset?.billingUrl ? { label: 'Add credits', url: preset.billingUrl } : undefined
   const keys = preset?.keyUrl ? { label: 'Manage API keys', url: preset.keyUrl } : undefined
 
+  if (/context.{0,20}(length|overflow|window|size)|maximum context|too many tokens|n_ctx|keep the first \d+ tokens/.test(all))
+    return {
+      message: `This chat plus the terminal output is longer than ${name}'s context window. Lower "Terminal lines sent as context" in Settings › AI & Integrations, start a new chat, or raise the context length where the model is loaded.${message ? ` (${message.slice(0, 200)})` : ''}`
+    }
   if (/insufficient_quota|credit|balance|billing|quota|payment|402/.test(all) || status === 402)
     return {
       message: `Your ${name} account is out of API credits. The key works, but the provider won't answer until credits are added. A ChatGPT or Claude subscription doesn't include API credits.`,
@@ -54,12 +58,23 @@ export function friendlyAiError(p: Pick<AiProvider, 'baseUrl' | 'name' | 'model'
   return { message: `${name} returned an error (${status})${message ? `: ${message}` : '.'}` }
 }
 
+/** A local server refuses connections both when the app is closed and when its server switch is off, so the message covers both. */
+function localRefused(p: Pick<AiProvider, 'baseUrl' | 'name'>): string {
+  const at = `Couldn't reach ${p.name} at ${p.baseUrl}.`
+  const how = /lm ?studio|:1234\b/i.test(`${p.name} ${p.baseUrl}`)
+    ? 'In LM Studio open Developer (Model Server) and turn Status on so it says Running.'
+    : /ollama|:11434\b/i.test(`${p.name} ${p.baseUrl}`)
+      ? 'For Ollama, make sure it is running (the llama icon in the tray, or `ollama serve`).'
+      : 'Make sure its local server is switched on.'
+  return `${at} If the app is open, its local server may be off. ${how} Also check the port in the Base URL matches the one it shows.`
+}
+
 /** Network-level failures: nothing listening, no internet, DNS, timeouts. */
 export function friendlyNetworkError(p: Pick<AiProvider, 'baseUrl' | 'name'>, err: Error & { cause?: { code?: string } }): FriendlyError {
   const code = err.cause?.code ?? ''
   const local = /127\.0\.0\.1|localhost/.test(p.baseUrl)
   if (code === 'ECONNREFUSED')
-    return { message: local ? `${p.name} isn't running on this PC. Start it and try again.` : `Couldn't connect to ${safeHost(p.baseUrl)}.` }
+    return { message: local ? localRefused(p) : `Couldn't connect to ${safeHost(p.baseUrl)}.` }
   if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') return { message: `Couldn't find ${safeHost(p.baseUrl)}. Check your internet connection or the base URL.` }
   if (err.name === 'TimeoutError' || code === 'ETIMEDOUT') return { message: `${p.name} didn't answer in time. Check your connection and try again.` }
   return { message: err.message }

@@ -31,7 +31,10 @@ export function startChat(wc: WebContents, provider: AiProvider, apiKey: string 
   running.set(id, ctrl)
   const send = (ch: string, ...a: unknown[]) => !wc.isDestroyed() && wc.send(ch, id, ...a)
 
-  const job = provider.kind === 'anthropic' ? anthropicChat(provider, apiKey, messages, ctrl, (t) => send('ai:chunk', t)) : openAiChat(provider, apiKey, messages, ctrl, (t) => send('ai:chunk', t))
+  const job =
+    provider.kind === 'anthropic'
+      ? anthropicChat(provider, apiKey, messages, ctrl, (t) => send('ai:chunk', t))
+      : openAiChat(provider, apiKey, messages, ctrl, (t) => send('ai:chunk', t), (t) => send('ai:thinking', t))
   job
     .then(() => send('ai:done'))
     .catch((e: Error) => {
@@ -71,8 +74,48 @@ async function anthropicChat(p: AiProvider, apiKey: string | undefined, messages
   if (final.stop_reason === 'max_tokens') onText('\n\n_Reply was cut off at the length limit._')
 }
 
-/** Works with OpenAI and any OpenAI-compatible endpoint (DeepSeek, Kimi, GLM, Qwen, Ollama...). */
-async function openAiChat(p: AiProvider, apiKey: string | undefined, messages: ChatMessage[], ctrl: AbortController, onText: (t: string) => void) {
+/** Splits `<think>…</think>` out of streamed text, for servers that leave a reasoning model's thoughts inline. */
+export function makeThinkSplitter(onText: (t: string) => void, onThinking: (t: string) => void) {
+  let inThink = false
+  let hold = ''
+  const emit = (t: string) => t && (inThink ? onThinking(t) : onText(t))
+  return {
+    push(chunk: string) {
+      let s = hold + chunk
+      hold = ''
+      for (;;) {
+        const tag = inThink ? '</think>' : '<think>'
+        const at = s.indexOf(tag)
+        if (at >= 0) {
+          emit(s.slice(0, at))
+          s = s.slice(at + tag.length)
+          inThink = !inThink
+          continue
+        }
+        // Keep back a possible half-arrived tag.
+        let keep = 0
+        for (let n = Math.min(tag.length - 1, s.length); n > 0; n--) if (tag.startsWith(s.slice(s.length - n))) { keep = n; break }
+        emit(s.slice(0, s.length - keep))
+        hold = s.slice(s.length - keep)
+        return
+      }
+    },
+    flush() {
+      emit(hold)
+      hold = ''
+    }
+  }
+}
+
+/** Works with OpenAI and any OpenAI-compatible endpoint (DeepSeek, Kimi, GLM, Qwen, Ollama, LM Studio...). */
+export async function openAiChat(
+  p: AiProvider,
+  apiKey: string | undefined,
+  messages: ChatMessage[],
+  ctrl: AbortController,
+  onText: (t: string) => void,
+  onThinking: (t: string) => void = () => {}
+) {
   if (!p.baseUrl) throw new Error('Set a base URL for this provider in AI settings.')
   if (!p.model) throw new Error('Set a model name for this provider in AI settings.')
   const res = await fetch(p.baseUrl.replace(/\/+$/, '') + '/chat/completions', {
@@ -85,7 +128,38 @@ async function openAiChat(p: AiProvider, apiKey: string | undefined, messages: C
   const reader = res.body.getReader()
   const dec = new TextDecoder()
   let buf = ''
-  for (;;) {
+  let answered = false
+  let thought = false
+  let finish = ''
+  const text = (t: string) => ((answered = true), onText(t))
+  const think = (t: string) => ((thought = true), onThinking(t))
+  const splitter = makeThinkSplitter(text, think)
+
+  const handle = (data: string): boolean => {
+    if (data === '[DONE]') return true
+    let j: { error?: unknown; choices?: { delta?: { content?: string | null; reasoning_content?: string | null; reasoning?: string | null }; finish_reason?: string | null }[] }
+    try {
+      j = JSON.parse(data)
+    } catch {
+      return false
+    }
+    // Some servers report a failure inside the stream instead of an HTTP status.
+    if (j.error) {
+      const e = j.error as { message?: string } | string
+      const msg = typeof e === 'string' ? e : (e.message ?? JSON.stringify(e))
+      const f = friendlyAiError(p, 400, JSON.stringify({ error: j.error }))
+      throw new AiError(/context window/.test(f.message) ? f : { message: `${p.name} stopped mid-reply: ${msg}` })
+    }
+    const c = j.choices?.[0]
+    if (!c) return false
+    const r = c.delta?.reasoning_content ?? c.delta?.reasoning
+    if (r) think(r)
+    if (c.delta?.content) splitter.push(c.delta.content)
+    if (c.finish_reason) finish = c.finish_reason
+    return false
+  }
+
+  outer: for (;;) {
     const { value, done } = await reader.read()
     if (done) break
     buf += dec.decode(value, { stream: true })
@@ -94,14 +168,20 @@ async function openAiChat(p: AiProvider, apiKey: string | undefined, messages: C
       const line = buf.slice(0, nl).trim()
       buf = buf.slice(nl + 1)
       if (!line.startsWith('data:')) continue
-      const data = line.slice(5).trim()
-      if (data === '[DONE]') return
-      try {
-        const delta = JSON.parse(data).choices?.[0]?.delta?.content
-        if (delta) onText(delta)
-      } catch {
-        /* ignore keep-alive or partial lines */
-      }
+      if (handle(line.slice(5).trim())) break outer
     }
   }
+  splitter.flush()
+  if (!answered) {
+    if (finish === 'length')
+      throw new AiError({
+        message: `${p.name} ran out of room${thought ? ' while thinking' : ''} before it wrote an answer. The model's context is too small for this chat plus the terminal output. Lower "Terminal lines sent as context" in Settings › AI & Integrations, or raise the context length where the model is loaded.`
+      })
+    throw new AiError({
+      message: thought
+        ? `${p.name} stopped after thinking without writing an answer. Try again, or pick a different model.`
+        : `${p.name} sent back an empty reply. If it is a local server, check that a model is loaded and try again.`
+    })
+  }
+  if (finish === 'length') onText('\n\n_Reply was cut off at the length limit._')
 }
