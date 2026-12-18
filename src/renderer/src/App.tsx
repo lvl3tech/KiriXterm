@@ -7,6 +7,7 @@ import { ReportDialog } from './components/ReportDialog'
 import type { ReportKind } from '@shared/report'
 import { COLORS as TAB_COLORS, FolderEditor, HostEditor } from './components/HostEditor'
 import { HostNotes } from './components/HostNotes'
+import { setPackSchemes } from './theme'
 import { LockScreen, UpdateNotice } from './components/Guard'
 import { ImportDialog } from './components/ImportDialog'
 import { Logo } from './components/Logo'
@@ -96,10 +97,13 @@ export function App() {
   useEffect(() => {
     reloadAll()
     k.shells.list().then(setShells)
-    k.settings.get().then((s) => {
-      setSettings(s)
-      setLoaded(true)
-    })
+    // Extension packs' color schemes must be known before the first terminal draws.
+    k.extensions.list().then((r) => setPackSchemes(r.packs.flatMap((p) => p.schemes)), () => undefined).then(() =>
+      k.settings.get().then((s) => {
+        setSettings(s)
+        setLoaded(true)
+      })
+    )
   }, [reloadAll])
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light'
@@ -202,7 +206,7 @@ export function App() {
     },
     [openTab, reloadLibrary]
   )
-  const openShell = useCallback((s: ShellProfile) => openTab({ title: s.name, kind: 'local', target: s.id }), [openTab])
+  const openShell = useCallback((s: ShellProfile) => (s.url ? k.app.openExternal(s.url) : openTab({ title: s.name, kind: 'local', target: s.id })), [openTab])
 
   // The tray menu's recent hosts, and messages from the main process (e.g. the hotkey is taken).
   const hostsRef = useRef(hosts)

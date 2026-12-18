@@ -1,3 +1,4 @@
+import { setPackSchemes } from './theme'
 import { LockScreen } from './components/Guard'
 import { FolderOpen, Moon, PanelTopClose, Sun } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
@@ -23,10 +24,12 @@ export function DetachedApp({ token }: { token: string }) {
   const dragBase = useRef<number>(undefined)
 
   useEffect(() => {
-    k.settings.get().then((s) => {
-      setSettings(s)
-      setSftpHeight(s.sftpHeight)
-    })
+    k.extensions.list().then((r) => setPackSchemes(r.packs.flatMap((p) => p.schemes)), () => undefined).then(() =>
+      k.settings.get().then((s) => {
+        setSettings(s)
+        setSftpHeight(s.sftpHeight)
+      })
+    )
     k.window.handoffInfo(token).then((info) => {
       if (!info) setMissing(true)
       else setTab({ ...info, id: 'detached', handoff: token })

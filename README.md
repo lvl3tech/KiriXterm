@@ -142,3 +142,11 @@ src/shared/        Types shared by both sides
 ```
 
 Data lives in `%APPDATA%\KiriXshell\kirixterm.json` (hosts, settings, encrypted secrets) and `known_hosts.json`.
+
+## Look and feel, profiles and extension packs
+
+- **GPU rendering** (Settings > Terminal): the terminal draws with WebGL by default (Auto) and falls back to normal drawing by itself if the PC or driver can't.
+- **Color schemes**: ten built in, separate choices for a dark and a light window, and import from a Windows Terminal `settings.json`.
+- **Terminal look**: font weight, letter spacing, background opacity, padding, minimum contrast, scroll speed and smoothness, word separators. Every setting is also in the raw JSON editor.
+- **Profiles** (Settings > Profiles & extensions): PowerShell 7, Windows PowerShell, Command Prompt, every WSL distro, Git Bash and Azure CLI are found automatically. Azure Cloud Shell opens in your browser. Add your own with a folder and environment variables.
+- **Extension packs**: `.json` files in the `extensions` folder of the data folder add color schemes and profiles. They hold settings only, never code.
