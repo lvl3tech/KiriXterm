@@ -1,8 +1,10 @@
 # KiriXshell
 
-This build combines the KiriXshell workspace design with the desktop features from KiriXshell 0.7.1 at commit `0aa0993e76dc54e7a66b28163c1764e81d2374ec`. It keeps local SSH tunnels and imports older KiriXshell session JSON files, including pinned host keys.
+KiriXshell is the new name and the new look of KiriXterm. It keeps every KiriXterm feature except the AI panel and MCP server, which were removed, and adds GPU rendering, color schemes, a profile per WSL distro, extension packs and local SSH tunnels.
 
-Run `npm run dist:win:x64` on Windows to build `dist/KiriXshell-Setup-0.7.2-x64.exe`. To move sessions from the earlier KiriXshell build, export them from Settings and choose **KiriXshell session JSON** under **Import sessions**.
+If you used KiriXterm, KiriXshell picks up its hosts, folders, saved passwords and settings automatically (it keeps using the same data folder, so KiriXterm and KiriXshell can't run at the same time). `.kirixterm` exports still import.
+
+Run `npm run dist:win:x64` on Windows to build `dist/KiriXshell-Setup-0.8.0-x64.exe`, or download an installer (x64 or arm64) from the Releases page.
 
 ## KiriXshell features
 
@@ -115,7 +117,7 @@ yet), keychain, sync, Termius import, auto-update, code signing.
 
 ## Get the installer
 
-Download the [KiriXshell 0.7.2 Windows x64 installer](https://github.com/lvl3tech/KiriXterm/releases/tag/kirixshell-v0.7.2). The installer includes the desktop runtime and is unsigned.
+Download the installer for your PC (x64, or arm64 for Snapdragon) from the [Releases page](https://github.com/lvl3tech/KiriXterm/releases/latest). The installer includes the desktop runtime and is unsigned.
 
 ## Run from source on Windows
 
@@ -141,7 +143,7 @@ src/renderer/      React UI: sidebar, tabs, xterm.js terminals, import dialog, s
 src/shared/        Types shared by both sides
 ```
 
-Data lives in `%APPDATA%\KiriXshell\kirixterm.json` (hosts, settings, encrypted secrets) and `known_hosts.json`.
+Data lives in `%APPDATA%\KiriXshell\kirixshell.json` (or the old `%APPDATA%\KiriXterm` folder if you came from KiriXterm) (hosts, settings, encrypted secrets) and `known_hosts.json`.
 
 ## Look and feel, profiles and extension packs
 
