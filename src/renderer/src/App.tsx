@@ -986,6 +986,7 @@ export function App() {
           settings={settings}
           providers={providers}
           onOpenSettings={() => openSettings('ai')}
+          onSettings={updateSettings}
           onClose={() => setAi(false)}
         />
       )}

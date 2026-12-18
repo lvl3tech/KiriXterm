@@ -384,6 +384,7 @@ pre.info-box { margin: 6px 0 0; white-space: pre-wrap; font: 11.5px/1.45 Consola
 .agent-card { margin: auto; max-width: 300px; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 20px; text-align: center; color: var(--muted); line-height: 1.5; }
 .agent-card h3 { margin: 0; color: var(--text); font-size: 15px; }
 .agent-card p { margin: 0; }
+.agent-actions { display: flex; flex-direction: column; gap: 8px; width: 100%; }
 .agent-card .btn.primary { margin-top: 4px; }
 .agent-card code { white-space: normal; }
 .set-row input.grow { flex: 1; min-width: 0; }

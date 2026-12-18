@@ -173,7 +173,9 @@ export class McpServer {
           capabilities: { tools: { listChanged: false } },
           serverInfo: { name: 'kirixterm', title: 'KiriXterm', version: this.deps.version },
           instructions:
-            'KiriXterm is the user’s terminal app for network devices. Read tabs to understand what is happening. To propose a command, call suggest_command: the user sees it and decides; you cannot run commands.'
+            'KiriXterm is the user’s terminal and SSH app for network devices (Aruba AOS-CX and AOS-S, Cisco). The devices they mention are open or saved in KiriXterm, not on the PC you run on. ' +
+            'When they say this switch, the terminal or my session: call list_tabs, then read_terminal for that tab. list_hosts shows saved hosts. ' +
+            'To propose a command, call suggest_command: the user sees it and decides; you cannot run commands. Never ask for passwords.'
         })
       }
       case 'ping':
