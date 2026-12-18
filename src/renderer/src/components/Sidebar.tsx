@@ -1,7 +1,11 @@
 import {
   ChevronDown,
   ChevronRight,
+  CheckSquare,
   ChevronsDownUp,
+  SlidersHorizontal,
+  FolderInput,
+  X,
   Copy,
   Download,
   Folder as FolderIcon,
@@ -45,6 +49,10 @@ interface Props {
   onMoveFolder: (id: string, parentId?: string, beforeId?: string) => void
   onImport: () => void
   onExport: (scope: ExportScope) => void
+  /** Open the multi-edit dialog for these hosts and folders (move: with the "Move to folder" box ticked). */
+  onBulkEdit: (hostIds: string[], folderIds: string[], move?: boolean) => void
+  onBulkConnect: (hosts: Host[]) => void
+  onBulkDelete: (hostIds: string[], folderIds: string[]) => void
 }
 
 const PALETTE = ['#ff8fa3', '#ffc46b', '#7ee2a8', '#6fc3ff', '#b9a6ff', '#ff9f6b', '#5fe0d0', '#f39ce6']
@@ -85,6 +93,10 @@ export function Sidebar(p: Props) {
   const [dropTarget, setDropTarget] = useState<string>()
   const [flash, setFlash] = useState<string>()
   const scroller = useRef<HTMLDivElement>(null)
+  // Multi-select: Ctrl/Cmd-click toggles, Shift-click selects a range, or turn on the checkboxes.
+  const [sel, setSel] = useState<Set<string>>(new Set())
+  const [selectMode, setSelectMode] = useState(false)
+  const anchor = useRef<string>(undefined)
 
   const tree = useMemo(() => buildTree(folders, hosts, settings.hostSort), [folders, hosts, settings.hostSort])
   const counts = useMemo(() => {
@@ -153,6 +165,71 @@ export function Sidebar(p: Props) {
       return n
     })
 
+  /** Ids in the order they are drawn in the Hosts tree, for Shift-click ranges. */
+  const visibleOrder = (): string[] => {
+    const out: string[] = []
+    const walk = (parent: string) => {
+      for (const f of tree.folders.get(parent) ?? []) {
+        if (filter && !filter.folderIds.has(f.id)) continue
+        out.push(f.id)
+        if (isOpen(f.id)) walk(f.id)
+      }
+      for (const h of tree.hosts.get(parent) ?? []) if (!filter || filter.hostIds.has(h.id)) out.push(h.id)
+    }
+    walk(ROOT)
+    return out
+  }
+  const pick = (id: string, e: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }): boolean => {
+    const multi = e.ctrlKey || e.metaKey
+    if (!multi && !e.shiftKey && !selectMode) return false
+    if (e.shiftKey && anchor.current) {
+      const order = visibleOrder()
+      const a = order.indexOf(anchor.current)
+      const b = order.indexOf(id)
+      if (a >= 0 && b >= 0) {
+        const [from, to] = a < b ? [a, b] : [b, a]
+        setSel((s) => new Set([...s, ...order.slice(from, to + 1)]))
+        return true
+      }
+    }
+    setSel((s) => {
+      const n = new Set(s)
+      if (n.has(id)) n.delete(id)
+      else n.add(id)
+      return n
+    })
+    anchor.current = id
+    return true
+  }
+  const selHosts = hosts.filter((h) => sel.has(h.id))
+  const selFolders = folders.filter((f) => sel.has(f.id))
+  const clearSel = () => (setSel(new Set()), setSelectMode(false))
+  const hostIdsIn = (folderId: string): string[] => {
+    const out: string[] = []
+    const walk = (id: string) => {
+      for (const h of tree.hosts.get(id) ?? []) out.push(h.id)
+      for (const c of tree.folders.get(id) ?? []) walk(c.id)
+    }
+    walk(folderId)
+    return out
+  }
+  // Drop selections that no longer exist (deleted, merged).
+  useEffect(() => {
+    setSel((s) => {
+      const alive = new Set([...hosts.map((h) => h.id), ...folders.map((f) => f.id)])
+      const n = new Set([...s].filter((id) => alive.has(id)))
+      return n.size === s.size ? s : n
+    })
+  }, [hosts, folders])
+  const selectionMenu = (): (MenuItem | null)[] => [
+    { label: `Edit settings for ${sel.size} selected…`, icon: <SlidersHorizontal size={14} />, run: () => p.onBulkEdit(selHosts.map((h) => h.id), selFolders.map((f) => f.id)) },
+    { label: 'Move to folder…', icon: <FolderInput size={14} />, run: () => p.onBulkEdit(selHosts.map((h) => h.id), selFolders.map((f) => f.id), true) },
+    { label: `Connect ${selHosts.length} host${selHosts.length === 1 ? '' : 's'}`, icon: <Play size={14} />, disabled: selHosts.length === 0, run: () => p.onBulkConnect(selHosts) },
+    null,
+    { label: `Delete ${sel.size} selected…`, icon: <Trash2 size={14} />, danger: true, run: () => p.onBulkDelete(selHosts.map((h) => h.id), selFolders.map((f) => f.id)) },
+    { label: 'Clear selection', icon: <X size={14} />, run: clearSel }
+  ]
+
   // Drag and drop
   const onDragStart = (e: DragEvent, d: Drag) => {
     e.dataTransfer.setData(DND, JSON.stringify(d))
@@ -192,6 +269,8 @@ export function Sidebar(p: Props) {
     { label: 'New folder inside', icon: <FolderPlus size={14} />, run: () => p.onEditFolder(undefined, f.id) },
     null,
     { label: 'Rename, color and defaults…', icon: <Pencil size={14} />, run: () => p.onEditFolder(f) },
+    { label: 'Edit settings for everything inside…', icon: <SlidersHorizontal size={14} />, run: () => p.onBulkEdit([], [f.id]) },
+    { label: 'Select the hosts inside', icon: <CheckSquare size={14} />, run: () => setSel(new Set([...sel, ...hostIdsIn(f.id)])) },
     { label: 'Export folder…', icon: <Share size={14} />, run: () => p.onExport({ kind: 'folder', id: f.id }) },
     null,
     { label: 'Delete folder…', icon: <Trash2 size={14} />, danger: true, run: () => p.onDeleteFolder(f) }
@@ -227,18 +306,23 @@ export function Sidebar(p: Props) {
           (state ? ' live' : '') +
           (h.id === activeHostId ? ' current' : '') +
           (flash === h.id ? ' flash' : '') +
+          (sel.has(h.id) ? ' selected' : '') +
           (dropTarget === 'h:' + key ? ' drop-before' : '')
         }
         draggable
         onDragStart={(e) => onDragStart(e, { type: 'host', id: h.id })}
         {...dropProps('h:' + key, (d) => (d.type === 'host' ? p.onMoveHost(d.id, h.folderId, h.id) : p.onMoveFolder(d.id, h.folderId)))}
-        onDoubleClick={() => p.onConnect(h)}
+        onClick={(e) => pick(h.id, e)}
+        onDoubleClick={(e) => !(e.ctrlKey || e.metaKey || e.shiftKey || selectMode) && p.onConnect(h)}
         onContextMenu={(e) => {
           e.preventDefault()
-          setMenu({ x: e.clientX, y: e.clientY, items: hostMenu(h) })
+          setMenu({ x: e.clientX, y: e.clientY, items: sel.has(h.id) && sel.size > 1 ? selectionMenu() : hostMenu(h) })
         }}
         title={`${h.name}\n${sub}${h.notes ? '\n\n' + h.notes.slice(0, 400) : ''}\n\nDouble-click to connect`}
       >
+        {(selectMode || sel.size > 0) && (
+          <input type="checkbox" className="sel-box" aria-label={`Select ${h.name}`} checked={sel.has(h.id)} onClick={(e) => e.stopPropagation()} onChange={() => pick(h.id, { ctrlKey: true, metaKey: false, shiftKey: false })} />
+        )}
         {compact ? (
           <span className="dot" style={{ background: c }} />
         ) : (
@@ -286,20 +370,23 @@ export function Sidebar(p: Props) {
         <div
           data-id={f.id}
           className={
-            'folder-row' + (onPath ? ' on-path' : '') + (flash === f.id ? ' flash' : '') + (dropTarget === 'f:' + f.id ? ' drop-into' : '')
+            'folder-row' + (onPath ? ' on-path' : '') + (sel.has(f.id) ? ' selected' : '') + (flash === f.id ? ' flash' : '') + (dropTarget === 'f:' + f.id ? ' drop-into' : '')
           }
           draggable
           onDragStart={(e) => onDragStart(e, { type: 'folder', id: f.id })}
           {...dropProps('f:' + f.id, dropInto(f.id))}
-          onClick={() => toggle(f.id)}
+          onClick={(e) => !pick(f.id, e) && toggle(f.id)}
           onContextMenu={(e) => {
             e.preventDefault()
-            setMenu({ x: e.clientX, y: e.clientY, items: folderMenu(f) })
+            setMenu({ x: e.clientX, y: e.clientY, items: sel.has(f.id) && sel.size > 1 ? selectionMenu() : folderMenu(f) })
           }}
           title={pathTo(tree.byId, f.id)
             .map((x) => x.name)
             .join(' › ')}
         >
+          {(selectMode || sel.size > 0) && (
+            <input type="checkbox" className="sel-box" aria-label={`Select ${f.name}`} checked={sel.has(f.id)} onClick={(e) => e.stopPropagation()} onChange={() => pick(f.id, { ctrlKey: true, metaKey: false, shiftKey: false })} />
+          )}
           <span className="chev">{opened ? <ChevronDown size={12} /> : <ChevronRight size={12} />}</span>
           {opened ? (
             <FolderOpen size={14} className="folder-icon" style={f.color ? { color: f.color } : undefined} />
@@ -350,7 +437,7 @@ export function Sidebar(p: Props) {
       <div className="sidebar-heading"><h2>Sessions</h2><button className="icon-btn" title="Add saved session" onClick={() => p.onEditHost()}><Plus size={16} /></button></div>
       <div className="search">
         <Search size={14} />
-        <input aria-label="Filter sessions" placeholder="Filter sessions…" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && setQ('')} />
+        <input aria-label="Filter sessions" placeholder="Filter sessions…" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && (q ? setQ('') : clearSel())} />
       </div>
 
       <div className="sidebar-scroll" ref={scroller}>
@@ -394,6 +481,9 @@ export function Sidebar(p: Props) {
           Hosts
           <span className="count">{filter ? filter.hostIds.size : hosts.length}</span>
           <span className="title-actions">
+            <button className={selectMode || sel.size ? 'on' : ''} title="Select several hosts and folders (or Ctrl-click, Shift-click)" onClick={() => (selectMode || sel.size ? clearSel() : setSelectMode(true))}>
+              <CheckSquare size={13} />
+            </button>
             <button title="New folder" onClick={() => p.onEditFolder(undefined, undefined)}>
               <FolderPlus size={13} />
             </button>
@@ -421,6 +511,28 @@ export function Sidebar(p: Props) {
         )}
       </div>
 
+      {sel.size > 0 && (
+        <div className="select-bar">
+          <span className="grow">
+            {[selHosts.length && `${selHosts.length} host${selHosts.length === 1 ? '' : 's'}`, selFolders.length && `${selFolders.length} folder${selFolders.length === 1 ? '' : 's'}`].filter(Boolean).join(', ')} selected
+          </span>
+          <button className="btn small primary" title="Change the same settings on all of them" onClick={() => p.onBulkEdit(selHosts.map((h) => h.id), selFolders.map((f) => f.id))}>
+            <SlidersHorizontal size={12} /> Edit
+          </button>
+          <button className="btn small" title="Move to a folder" onClick={() => p.onBulkEdit(selHosts.map((h) => h.id), selFolders.map((f) => f.id), true)}>
+            <FolderInput size={12} /> Move
+          </button>
+          <button className="btn small" disabled={!selHosts.length} title="Open a tab for each selected host" onClick={() => p.onBulkConnect(selHosts)}>
+            <Play size={12} /> Connect
+          </button>
+          <button className="btn small" title="Delete the selected hosts and folders" onClick={() => p.onBulkDelete(selHosts.map((h) => h.id), selFolders.map((f) => f.id))}>
+            <Trash2 size={12} />
+          </button>
+          <button className="btn small" title="Clear the selection (Esc)" onClick={clearSel}>
+            <X size={12} />
+          </button>
+        </div>
+      )}
       <div className="sidebar-footer">
         <button className="btn import-sessions" onClick={p.onImport}>
           <Download size={14} /> Import sessions

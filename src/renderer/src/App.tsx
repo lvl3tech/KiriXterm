@@ -3,6 +3,7 @@ import { Fragment, type CSSProperties, useCallback, useEffect, useMemo, useRef, 
 import { DEFAULT_SERIAL, DEFAULT_SETTINGS, type Credential, type Folder, type Host, type ExportScope, type SessionStatus, type Workspace, type Settings, type ShellProfile, type TrashEntry } from '@shared/types'
 import { CommandPalette } from './components/CommandPalette'
 import { ExportDialog } from './components/ExportDialog'
+import { BulkEditDialog } from './components/BulkEditDialog'
 import { ReportDialog } from './components/ReportDialog'
 import type { ReportKind } from '@shared/report'
 import { COLORS as TAB_COLORS, FolderEditor, HostEditor } from './components/HostEditor'
@@ -426,6 +427,41 @@ export function App() {
     reloadAll()
     if (entry) flash(`Deleted ${what}`, entry.id)
   }
+  // Several hosts and folders at once (the sidebar's multi-select).
+  const [bulk, setBulk] = useState<{ hostIds: string[]; folderIds: string[]; move?: boolean }>()
+  const bulkConnect = async (list: Host[]) => {
+    if (list.length > 8) {
+      const r = await ask({ title: `Open ${list.length} tabs?`, body: <p>One tab is opened for each selected host.</p>, confirmLabel: `Connect ${list.length}` })
+      if (!r.ok) return
+    }
+    for (const h of list) connect(h)
+  }
+  const bulkDelete = async (hostIds: string[], folderIds: string[]) => {
+    const inFolders = new Set<string>()
+    const below = (id: string) => {
+      for (const h of hosts) if (h.folderId === id) inFolders.add(h.id)
+      for (const f of folders) if (f.parentId === id) below(f.id)
+    }
+    folderIds.forEach(below)
+    hostIds.forEach((id) => inFolders.add(id))
+    const r = await ask({
+      title: `Delete ${[hostIds.length && plural(hostIds.length, 'host'), folderIds.length && plural(folderIds.length, 'folder')].filter(Boolean).join(' and ')}?`,
+      body: (
+        <>
+          <p>
+            {inFolders.size} host{inFolders.size === 1 ? '' : 's'} in total{folderIds.length ? ', including everything inside the selected folders' : ''}.
+          </p>
+          <p className="hint">You can undo this, or restore them from Settings › Recently deleted for 30 days.</p>
+        </>
+      ),
+      confirmLabel: 'Delete',
+      danger: true
+    })
+    if (!r.ok) return
+    const entries = await k.bulk.remove(hostIds, folderIds)
+    reloadAll()
+    if (entries.length) flash(`Deleted ${entries.length} item${entries.length === 1 ? '' : 's'}`, entries.map((e) => e.id).join(','))
+  }
   const deleteHost = async (h: Host) => {
     const open = tabs.filter((t) => t.kind === 'host' && t.target === h.id).length
     const r = await ask({
@@ -481,7 +517,8 @@ export function App() {
   }
   const undo = async (trashId: string) => {
     setToast(undefined)
-    await k.trash.restore(trashId)
+    // Several ids at once (deleting a selection) come joined by commas.
+    for (const id of trashId.split(',')) await k.trash.restore(id)
     reloadAll()
   }
 
@@ -652,6 +689,9 @@ export function App() {
           }}
           onImport={() => setImporting(true)}
           onExport={setExportScope}
+          onBulkEdit={(hostIds, folderIds, move) => setBulk({ hostIds, folderIds, move })}
+          onBulkConnect={bulkConnect}
+          onBulkDelete={bulkDelete}
         />
       )}
 
@@ -1111,6 +1151,22 @@ export function App() {
         />
       )}
       {report && <ReportDialog kind={report} onClose={() => setReport(undefined)} />}
+      {bulk && (
+        <BulkEditDialog
+          hostIds={bulk.hostIds}
+          folderIds={bulk.folderIds}
+          focusMove={bulk.move}
+          hosts={hosts}
+          folders={folders}
+          credentials={credentials}
+          onClose={() => setBulk(undefined)}
+          onDone={(msg) => {
+            setBulk(undefined)
+            reloadLibrary()
+            flash(msg)
+          }}
+        />
+      )}
       {exportScope && <ExportDialog scope={exportScope} onClose={() => setExportScope(undefined)} />}
       {tabMenu && <ContextMenu {...tabMenu} onClose={() => setTabMenu(undefined)} />}
       <UpdateNotice />

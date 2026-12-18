@@ -27,6 +27,11 @@ const api: KiriApi = {
     remove: (id, mode) => ipcRenderer.invoke('folders:remove', id, mode),
     move: (id, parentId, beforeId) => ipcRenderer.invoke('folders:move', id, parentId, beforeId)
   },
+  bulk: {
+    apply: (req) => ipcRenderer.invoke('bulk:apply', req),
+    impact: (req) => ipcRenderer.invoke('bulk:impact', req),
+    remove: (h, f) => ipcRenderer.invoke('bulk:remove', h, f)
+  },
   credentials: {
     list: () => ipcRenderer.invoke('credentials:list'),
     save: (c, secret) => ipcRenderer.invoke('credentials:save', c, secret),
