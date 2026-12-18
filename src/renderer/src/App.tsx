@@ -551,7 +551,7 @@ export function App() {
     : focusedHost?.protocol === 'ssh'
       ? status[focusedTab.id] === 'connected'
         ? undefined
-        : 'Waiting for this SSH connection. Files appear as soon as it is connected.'
+        : 'This SSH tab is not connected yet. Finish connecting in the terminal (for example, answer the host key question) and the files appear.'
       : `Remote files work over SSH. This tab is ${focusedHost ? focusedHost.protocol.toUpperCase() : 'a local shell'}.`
   const sftpSession = focusedHost?.protocol === 'ssh' && focusedTab && status[focusedTab.id] === 'connected' ? terminals.get(focusedTab.id)?.sessionId : undefined
   const crumbs = focusedHost ? pathTo(byId, focusedHost.folderId) : []
