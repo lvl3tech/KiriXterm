@@ -4,7 +4,7 @@ KiriXshell is the new name and the new look of KiriXterm. It keeps every KiriXte
 
 If you used KiriXterm, KiriXshell picks up its hosts, folders, saved passwords and settings automatically (it keeps using the same data folder, so KiriXterm and KiriXshell can't run at the same time). `.kirixterm` exports still import.
 
-Run `npm run dist:win:x64` on Windows to build `dist/KiriXshell-Setup-0.8.1-x64.exe`, or download an installer (x64 or arm64) from the Releases page.
+Run `npm run dist:win:x64` on Windows to build `dist/KiriXshell-Setup-0.8.2-x64.exe`, or download an installer (x64 or arm64) from the Releases page.
 
 ## KiriXshell features
 
