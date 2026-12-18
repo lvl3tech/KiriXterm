@@ -528,6 +528,8 @@ export interface KiriApi {
     chat(providerId: string, messages: ChatMessage[]): Promise<string>
     cancel(requestId: string): void
     onChunk(cb: (requestId: string, text: string) => void): () => void
+    /** Reasoning text from a thinking model, which arrives before the answer. */
+    onThinking(cb: (requestId: string, text: string) => void): () => void
     onDone(cb: (requestId: string) => void): () => void
     onError(cb: (requestId: string, message: string, link?: { label: string; url: string }) => void): () => void
     /** Starts a CLI agent (claude, codex, a custom one...) in a terminal session; returns a session id. */
