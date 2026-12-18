@@ -1,3 +1,5 @@
+import { AI_INTEGRATIONS_ENABLED } from './features'
+
 /** Keyboard shortcuts the user can change in Settings, Keyboard. */
 export interface ShortcutAction {
   id: string
@@ -8,7 +10,7 @@ export interface ShortcutAction {
   scope: 'app' | 'terminal' | 'global'
 }
 
-export const SHORTCUTS: ShortcutAction[] = [
+const ALL_SHORTCUTS: ShortcutAction[] = [
   { id: 'showHide', label: 'Show or hide KiriXterm (from any app)', key: '', scope: 'global' },
   { id: 'palette', label: 'Connect to a host or open a shell', key: 'Ctrl+K', scope: 'app' },
   { id: 'settings', label: 'Open Settings', key: 'Ctrl+,', scope: 'app' },
@@ -28,6 +30,8 @@ export const SHORTCUTS: ShortcutAction[] = [
   { id: 'find', label: 'Find in the scrollback', key: 'Ctrl+Shift+H', scope: 'terminal' },
   { id: 'snippets', label: 'Run a snippet', key: 'Ctrl+Shift+S', scope: 'terminal' }
 ]
+
+export const SHORTCUTS = ALL_SHORTCUTS.filter((action) => AI_INTEGRATIONS_ENABLED || (action.id !== 'ai' && action.id !== 'askAi'))
 
 const NAMED: Record<string, string> = { ' ': 'Space', escape: 'Esc', arrowup: 'Up', arrowdown: 'Down', arrowleft: 'Left', arrowright: 'Right' }
 

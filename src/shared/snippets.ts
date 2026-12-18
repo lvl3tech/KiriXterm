@@ -5,10 +5,13 @@
  * Variables are written {{name}} or {{name:default}}. host, address, user, folder, protocol, date
  * and time are filled in for each tab; any other name is asked for once before sending.
  */
+export type SnippetPlatform = 'aos-switch' | 'aos-cx' | 'arubaos-8'
+
 export interface Snippet {
   id: string
   name: string
   text: string
+  platform?: SnippetPlatform
   /** Show in the button bar. */
   button?: boolean
   /** Only for hosts in this folder (and the folders inside it). Empty means everywhere. */

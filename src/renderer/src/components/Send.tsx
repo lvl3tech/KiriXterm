@@ -1,6 +1,8 @@
 import { AlertTriangle, Pencil, Plus, Radio, Send as SendIcon, X, Zap } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { askedVars, type Snippet } from '@shared/snippets'
+import { askedVars, type Snippet, type SnippetPlatform } from '@shared/snippets'
+import { SNIPPET_PLATFORM_LABELS } from '@shared/arubaSnippets'
+import { SnippetPlatformFilter } from './SnippetPlatformFilter'
 import type { SessionStatus } from '@shared/types'
 import { mirror } from '../terminals'
 
@@ -65,8 +67,12 @@ export function VarDialog({ pending, onSend, onCancel }: { pending: PendingSend;
 export function SnippetPicker({ snippets, onRun, onEdit, onClose }: { snippets: Snippet[]; onRun: (s: Snippet) => void; onEdit: () => void; onClose: () => void }) {
   const [q, setQ] = useState('')
   const [sel, setSel] = useState(0)
-  const n = q.toLowerCase()
-  const items = n ? snippets.filter((s) => (s.name + ' ' + s.text).toLowerCase().includes(n)) : snippets
+  const [platform, setPlatform] = useState<SnippetPlatform | ''>('')
+  const n = q.trim().toLowerCase()
+  const items = snippets.filter((s) => {
+    const label = s.platform ? SNIPPET_PLATFORM_LABELS[s.platform] : ''
+    return (!platform || s.platform === platform) && `${label} ${s.name} ${s.text}`.toLowerCase().includes(n)
+  })
   const run = (s?: Snippet) => {
     if (!s) return
     onClose()
@@ -78,7 +84,8 @@ export function SnippetPicker({ snippets, onRun, onEdit, onClose }: { snippets: 
       <div className="palette" onMouseDown={(e) => e.stopPropagation()}>
         <input
           autoFocus
-          placeholder="Run a snippet…"
+          aria-label="Find a snippet"
+          placeholder="Find a snippet…"
           value={q}
           onChange={(e) => (setQ(e.target.value), setSel(0))}
           onKeyDown={(e) => {
@@ -90,11 +97,14 @@ export function SnippetPicker({ snippets, onRun, onEdit, onClose }: { snippets: 
             } else if (e.key === 'Escape') onClose()
           }}
         />
+        <div className="snippet-filters">
+          <SnippetPlatformFilter value={platform} onChange={(value) => { setPlatform(value); setSel(0) }} />
+        </div>
         <div className="palette-list">
           {items.map((s, i) => (
             <button key={s.id} className={'row' + (i === sel ? ' sel' : '')} onMouseEnter={() => setSel(i)} onClick={() => run(s)}>
               <Zap size={14} />
-              <span>{s.name}</span>
+              <span className="snippet-picker-name">{s.name}{s.platform && <small>{SNIPPET_PLATFORM_LABELS[s.platform]}</small>}</span>
               <span className="row-sub muted mono">{s.text.split('\n')[0].slice(0, 60)}</span>
             </button>
           ))}
@@ -273,7 +283,7 @@ export function CommandBar({
               <option value="">Snippet…</option>
               {snippets.map((s) => (
                 <option key={s.id} value={s.id}>
-                  {s.name}
+                  {s.platform ? SNIPPET_PLATFORM_LABELS[s.platform] + ' · ' : ''}{s.name}
                 </option>
               ))}
             </select>

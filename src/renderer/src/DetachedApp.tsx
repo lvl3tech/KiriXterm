@@ -1,3 +1,4 @@
+import { AI_INTEGRATIONS_ENABLED } from '@shared/features'
 import { LockScreen, McpSuggestions } from './components/Guard'
 import { FolderOpen, Moon, PanelTopClose, Sun } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
@@ -129,7 +130,7 @@ export function DetachedApp({ token }: { token: string }) {
           />
         )}
       </main>
-      <McpSuggestions />
+      {AI_INTEGRATIONS_ENABLED && <McpSuggestions />}
       <LockScreen />
     </div>
   )

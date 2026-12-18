@@ -651,3 +651,7 @@ button:not(:disabled) { cursor: pointer; }
 .tunnel-row code { overflow-wrap: anywhere; }
 .terminal-wrap .term-bar, .terminal-wrap .term-bar .btn:not(.primary) { color: var(--text); }
 .status.error { padding: 0; border-radius: 50%; }
+.snippet-filters { display: flex; padding: 8px 12px 3px; }
+.snippet-platform-filter { flex-shrink: 0; font-size: 12px; padding: 4px 8px; }
+.snippet-picker-name { display: grid; gap: 1px; min-width: 0; }
+.snippet-picker-name small { color: var(--muted); font-size: 10.5px; }

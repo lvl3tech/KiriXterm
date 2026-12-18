@@ -1,6 +1,7 @@
 import type { ReportKind, SystemInfo } from './report'
 import type { AgentStatus, AiProvider, ChatMessage } from './ai'
 import type { Snippet } from './snippets'
+import { ARUBA_SNIPPETS } from './arubaSnippets'
 import type { HighlightRule } from './highlight'
 
 export interface ModelCheck {
@@ -422,7 +423,8 @@ export const DEFAULT_SETTINGS: Settings = {
     { id: 'sn-aruba-nopage', name: 'No paging (Aruba)', text: 'no page', button: true, enter: true },
     { id: 'sn-cisco-nopage', name: 'No paging (Cisco)', text: 'terminal length 0', button: true, enter: true },
     { id: 'sn-int-brief', name: 'Interfaces', text: 'show interface brief', button: true, enter: true },
-    { id: 'sn-vlan-port', name: 'VLAN on a port', text: 'show vlan port {{port:1/1/1}} detail', button: false, enter: true }
+    { id: 'sn-vlan-port', name: 'VLAN on a port', text: 'show vlan port {{port:1/1/1}} detail', button: false, enter: true },
+    ...ARUBA_SNIPPETS
   ],
   showButtonBar: true,
   shortcuts: {},

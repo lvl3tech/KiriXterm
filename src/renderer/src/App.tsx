@@ -1,6 +1,7 @@
 import { AppWindow, Bot, CodeXml, FolderOpen, Layers3, Link2, Network, PanelsTopLeft, ShieldCheck, SquareTerminal, ChevronDown, ChevronRight, Columns2, FileText, Megaphone, FolderTree, KeyRound, Moon, PanelLeft, Pencil, Plus, RotateCw, LayoutGrid, StickyNote, Search, Settings as SettingsIcon, Sun, X, Zap } from 'lucide-react'
 import { Fragment, type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { AiProvider } from '@shared/ai'
+import { AI_INTEGRATIONS_ENABLED } from '@shared/features'
 import { DEFAULT_SERIAL, DEFAULT_SETTINGS, type Credential, type Folder, type Host, type ExportScope, type SessionStatus, type Workspace, type Settings, type ShellProfile, type TrashEntry } from '@shared/types'
 import { AiPanel } from './components/AiPanel'
 import { CommandPalette } from './components/CommandPalette'
@@ -66,7 +67,7 @@ export function App() {
   const [palette, setPalette] = useState(false)
   const [report, setReport] = useState<ReportKind>()
   const [sidebar, setSidebar] = useState(true)
-  const [ai, setAi] = useState(() => localStorage.getItem('ai.open') === '1')
+  const [ai, setAi] = useState(() => AI_INTEGRATIONS_ENABLED && localStorage.getItem('ai.open') === '1')
   const [sftp, setSftp] = useState(true)
   const [tunnelOpen, setTunnelOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState<SettingsSection>()
@@ -90,7 +91,9 @@ export function App() {
     setFolders(f)
   }, [])
   const reloadCredentials = useCallback(() => k.credentials.list().then(setCredentials), [])
-  const reloadProviders = useCallback(() => k.ai.providers().then(setProviders), [])
+  const reloadProviders = useCallback(async () => {
+    if (AI_INTEGRATIONS_ENABLED) setProviders(await k.ai.providers())
+  }, [])
   const reloadAll = useCallback(() => {
     reloadLibrary()
     reloadCredentials()
@@ -106,7 +109,9 @@ export function App() {
       setLoaded(true)
     })
   }, [reloadAll])
-  useEffect(() => localStorage.setItem('ai.open', ai ? '1' : '0'), [ai])
+  useEffect(() => {
+    if (AI_INTEGRATIONS_ENABLED) localStorage.setItem('ai.open', ai ? '1' : '0')
+  }, [ai])
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light'
     k.window.setTheme(dark)
@@ -215,6 +220,7 @@ export function App() {
   const aiRef = useRef(ai)
   aiRef.current = ai
   const askAbout = (tabId?: string) => {
+    if (!AI_INTEGRATIONS_ENABLED) return
     const t = tabs.find((x) => x.id === tabId)
     if (!t) return
     const h = t.kind === 'host' ? hosts.find((x) => x.id === t.target) : undefined
@@ -404,7 +410,7 @@ export function App() {
         { label: 'Rename tab…', icon: <Pencil size={14} />, run: () => setRenaming(t.id) },
         { swatches: TAB_COLORS, label: 'Tab color', current: t.color, pick: (color) => patchTab(t.id, { color }) },
         null,
-        { label: 'Ask AI about this output', icon: <Bot size={14} />, run: () => askAbout(t.id) },
+        ...(AI_INTEGRATIONS_ENABLED ? [{ label: 'Ask AI about this output', icon: <Bot size={14} />, run: () => askAbout(t.id) }] : []),
         { label: 'Move to new window', icon: <AppWindow size={14} />, run: () => detachTab(t.id) },
         { label: 'Reconnect', icon: <RotateCw size={14} />, disabled: t.kind !== 'host' || !isDown(t.id), run: () => terminals.get(t.id)?.reconnect?.() },
         { label: `Reconnect all disconnected (${downHosts().length})`, disabled: downHosts().length === 0, run: reconnectAll },
@@ -528,9 +534,8 @@ export function App() {
         nextTab: () => step(1),
         prevTab: () => step(-1),
         split: () => splitRight(),
-        ai: () => setAi((v) => !v),
+        ...(AI_INTEGRATIONS_ENABLED ? { ai: () => setAi((v) => !v), askAi: () => askAbout(focused ?? active) } : {}),
         sftp: () => setSftp((v) => !v),
-        askAi: () => askAbout(focused ?? active),
         lockNow: () => k.lock.now(),
         commandBar: () => setCommandBar((v) => !v)
       }
@@ -635,9 +640,9 @@ export function App() {
         <button className={tunnelOpen ? 'on' : ''} title="SSH tunnels" onClick={() => setTunnelOpen(true)}>
           <Network size={19} />
         </button>
-        <button className={ai ? 'on' : ''} title="AI assistant (Ctrl+Shift+A)" aria-pressed={ai} onClick={() => setAi((v) => !v)}>
+        {AI_INTEGRATIONS_ENABLED && <button className={ai ? 'on' : ''} title="AI assistant (Ctrl+Shift+A)" aria-pressed={ai} onClick={() => setAi((v) => !v)}>
           <Bot size={19} />
-        </button>
+        </button>}
       </nav>
 
       {sidebar && (
@@ -1029,9 +1034,9 @@ export function App() {
             <button className={sftp ? 'on' : ''} onClick={() => setSftp((v) => !v)} title="File browser (Ctrl+Shift+F)">
               <FolderTree size={13} /> SFTP
             </button>
-            <button className={ai ? 'on' : ''} onClick={() => setAi((v) => !v)} title="AI assistant (Ctrl+Shift+A)">
+            {AI_INTEGRATIONS_ENABLED && <button className={ai ? 'on' : ''} onClick={() => setAi((v) => !v)} title="AI assistant (Ctrl+Shift+A)">
               <Bot size={13} /> AI
-            </button>
+            </button>}
           </footer>
         )}
 
@@ -1162,7 +1167,7 @@ export function App() {
       {report && <ReportDialog kind={report} onClose={() => setReport(undefined)} />}
       {exportScope && <ExportDialog scope={exportScope} onClose={() => setExportScope(undefined)} />}
       {tabMenu && <ContextMenu {...tabMenu} onClose={() => setTabMenu(undefined)} />}
-      <McpSuggestions />
+      {AI_INTEGRATIONS_ENABLED && <McpSuggestions />}
       <UpdateNotice />
       <LockScreen />
       {toast && (

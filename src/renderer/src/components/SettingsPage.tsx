@@ -3,7 +3,10 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { CLI_AGENTS, type AiProvider } from '@shared/ai'
 import { compileRules, highlightText, HIGHLIGHT_SETS, rulesFor, type HighlightColor, type HighlightRule } from '@shared/highlight'
 import type { Credential, Folder, Settings, ShellProfile, TrashEntry, Workspace } from '@shared/types'
-import { askedVars, type Snippet } from '@shared/snippets'
+import { askedVars, type Snippet, type SnippetPlatform } from '@shared/snippets'
+import { AI_INTEGRATIONS_ENABLED } from '@shared/features'
+import { SNIPPET_PLATFORM_LABELS } from '@shared/arubaSnippets'
+import { SnippetPlatformFilter } from './SnippetPlatformFilter'
 import { comboOf, conflicts, keyCapture, keyFor, SHORTCUTS } from '@shared/shortcuts'
 import { parseSettingsJson } from '@shared/settingsJson'
 import type { BackupInfo, UpdateInfo } from '@shared/types'
@@ -14,7 +17,7 @@ import { errText } from './ui'
 
 export type SettingsSection = 'appearance' | 'hosts' | 'terminal' | 'connections' | 'logging' | 'highlighting' | 'snippets' | 'keyboard' | 'credentials' | 'ai' | 'data' | 'trash' | 'about'
 
-const SECTIONS: { id: SettingsSection; label: string; icon: ReactNode }[] = [
+const ALL_SECTIONS: { id: SettingsSection; label: string; icon: ReactNode }[] = [
   { id: 'appearance', label: 'Appearance', icon: <Palette size={15} /> },
   { id: 'hosts', label: 'Hosts & folders', icon: <FolderTree size={15} /> },
   { id: 'terminal', label: 'Terminal', icon: <Monitor size={15} /> },
@@ -29,6 +32,8 @@ const SECTIONS: { id: SettingsSection; label: string; icon: ReactNode }[] = [
   { id: 'trash', label: 'Recently deleted', icon: <Trash2 size={15} /> },
   { id: 'about', label: 'About', icon: <Info size={15} /> }
 ]
+
+const SECTIONS = ALL_SECTIONS.filter((section) => AI_INTEGRATIONS_ENABLED || section.id !== 'ai')
 
 export const ACCENTS = ['#7c5cff', '#0a84ff', '#30b0c7', '#30d158', '#ff9f0a', '#ff375f', '#bf5af2', '#8e8e93']
 
@@ -55,6 +60,7 @@ interface Props {
 }
 
 interface Row {
+  requiresAi?: boolean
   section: SettingsSection
   label: string
   hint?: string
@@ -277,17 +283,19 @@ export function SettingsPage(p: Props) {
     {
       section: 'data',
       label: 'Let AI agents use KiriXterm (MCP)',
+      requiresAi: true,
       hint: 'Claude Code and Codex in the AI panel can list your tabs and hosts, read a tab’s recent output, and suggest commands. A suggestion only appears as a card: you choose Insert, and you press Enter. Only this PC can connect, with a key that changes every time KiriXterm starts.',
       keywords: 'mcp model context protocol claude code codex agent',
       control: toggle('mcpServer')
     },
 
     // AI
-    { section: 'ai', label: 'Terminal lines sent as context', hint: 'When “Include terminal output” is ticked in the AI chat. A selection is sent instead when there is one.', keywords: 'privacy context', control: num('aiContextLines', 10, 500, 10, 'lines') }
+    { section: 'ai', requiresAi: true, label: 'Terminal lines sent as context', hint: 'When “Include terminal output” is ticked in the AI chat. A selection is sent instead when there is one.', keywords: 'privacy context', control: num('aiContextLines', 10, 500, 10, 'lines') }
   ]
 
   const needle = q.trim().toLowerCase()
-  const shown = needle ? rows.filter((r) => (r.label + ' ' + (r.hint ?? '') + ' ' + (r.keywords ?? '')).toLowerCase().includes(needle)) : rows.filter((r) => r.section === p.section)
+  const availableRows = rows.filter((row) => AI_INTEGRATIONS_ENABLED || !row.requiresAi)
+  const shown = needle ? availableRows.filter((r) => (r.label + ' ' + (r.hint ?? '') + ' ' + (r.keywords ?? '')).toLowerCase().includes(needle)) : availableRows.filter((r) => r.section === p.section)
   const sectionMatches = needle ? SECTIONS.filter((x) => x.label.toLowerCase().includes(needle)) : []
 
   const renderRows = (list: Row[]) =>
@@ -353,8 +361,8 @@ export function SettingsPage(p: Props) {
             {p.section === 'snippets' && <SnippetsEditor settings={s} folders={p.folders} focus={p.focusSnippet} onChange={set} />}
             {p.section === 'keyboard' && <ShortcutEditor settings={s} onChange={set} />}
             {p.section === 'credentials' && <Credentials credentials={p.credentials} onChanged={p.onCredentialsChanged} onDelete={p.onDeleteCredential} />}
-            {p.section === 'ai' && <AgentTabs settings={s} onChange={set} />}
-            {p.section === 'ai' && <AiProviders providers={p.providers} onChange={p.onProvidersChanged} onRemove={p.onRemoveProvider} />}
+            {AI_INTEGRATIONS_ENABLED && p.section === 'ai' && <AgentTabs settings={s} onChange={set} />}
+            {AI_INTEGRATIONS_ENABLED && p.section === 'ai' && <AiProviders providers={p.providers} onChange={p.onProvidersChanged} onRemove={p.onRemoveProvider} />}
             {p.section === 'connections' && <KnownHosts />}
             {p.section === 'hosts' && <Workspaces settings={s} onChange={set} />}
             {p.section === 'data' && !needle && <DataPanels settings={s} onChange={set} />}
@@ -564,7 +572,7 @@ function DataPanels({ settings, onChange }: { settings: Settings; onChange: (p: 
   return (
     <>
       <LockPanel />
-      {settings.mcpServer && <McpPanel />}
+      {AI_INTEGRATIONS_ENABLED && settings.mcpServer && <McpPanel />}
       <Backups />
       <Updates channel={settings.updateChannel} />
       <RawSettings settings={settings} onChange={onChange} />
@@ -917,7 +925,7 @@ function Trash({ version, onRestored }: { version: number; onRestored: () => voi
 
   return (
     <>
-      <p className="hint para">Deleted hosts, folders, credentials and AI providers stay here for 30 days. Restoring puts them back where they were, with their saved passwords.</p>
+      <p className="hint para">Deleted items stay here for 30 days. Restoring puts them back where they were, with their saved passwords.</p>
       <div className="set-group">
         {items.map((t) => (
           <div key={t.id} className="set-row">
@@ -1012,12 +1020,7 @@ function About({ onReport }: { onReport: (k: ReportKind) => void }) {
           Request a feature
         </button>
       </div>
-      <div className="set-row">
-        <div className="set-label">
-          <span>Privacy</span>
-          <span className="hint">KiriXterm sends nothing anywhere on its own. The AI chat only contacts the provider you pick, and only when you send a message.</span>
-        </div>
-      </div>
+
     </div>
   )
 }
@@ -1180,12 +1183,14 @@ function CustomHighlights({ settings: s, onChange }: { settings: Settings; onCha
 
 function SnippetsEditor({ settings: s, folders, focus, onChange }: { settings: Settings; folders: Folder[]; focus?: string; onChange: (p: Partial<Settings>) => void }) {
   const list = s.snippets
+  const [platform, setPlatform] = useState<SnippetPlatform | ''>('')
+  const shownSnippets = list.map((snippet, index) => ({ snippet, index })).filter(({ snippet }) => !platform || snippet.platform === platform)
   const [open, setOpen] = useState<string | undefined>(focus?.startsWith('new') ? undefined : focus)
   const byId = useMemo(() => new Map(folders.map((f) => [f.id, f])), [folders])
   const sortedFolders = useMemo(() => folders.map((f) => ({ id: f.id, path: pathText(byId, f.id) })).sort((a, b) => a.path.localeCompare(b.path)), [folders, byId])
   const put = (id: string, patch: Partial<Snippet>) => onChange({ snippets: list.map((x) => (x.id === id ? { ...x, ...patch } : x)) })
   const add = () => {
-    const sn: Snippet = { id: 'sn-' + Math.random().toString(36).slice(2, 10), name: 'New snippet', text: '', button: true, enter: true }
+    const sn: Snippet = { id: 'sn-' + Math.random().toString(36).slice(2, 10), name: 'New snippet', text: '', platform: platform || undefined, button: true, enter: true }
     onChange({ snippets: [...list, sn] })
     setOpen(sn.id)
   }
@@ -1208,17 +1213,21 @@ function SnippetsEditor({ settings: s, folders, focus, onChange }: { settings: S
         Run one with Ctrl+Shift+S, a button, or the Send to many bar. Write variables as {'{{name}}'} or {'{{name:default}}'}: you’re asked for them before sending.
         {' {{host}} {{address}} {{user}} {{folder}} {{date}} {{time}}'} are filled in for each tab.
       </p>
-      {list.map((sn, i) => (
+      <div className="snippet-filters">
+        <SnippetPlatformFilter value={platform} onChange={setPlatform} />
+      </div>
+      {shownSnippets.map(({ snippet: sn, index: i }) => (
         <div key={sn.id} className={'snippet-item' + (open === sn.id ? ' open' : '')}>
           <div className="snippet-head" onClick={() => setOpen(open === sn.id ? undefined : sn.id)}>
             <span className="snippet-name">{sn.name || 'Untitled'}</span>
             <span className="muted mono snippet-first">{sn.text.split('\n')[0]}</span>
+            {sn.platform && <span className="tag">{SNIPPET_PLATFORM_LABELS[sn.platform]}</span>}
             {sn.button && <span className="tag">{sn.folderId ? pathText(byId, sn.folderId) || 'Folder' : 'Button'}</span>}
             <span className="spacer" />
-            <button className="icon-btn" title="Move up" onClick={(e) => (e.stopPropagation(), move(i, -1))}>
+            <button className="icon-btn" title="Move up" disabled={!!platform} onClick={(e) => (e.stopPropagation(), move(i, -1))}>
               ↑
             </button>
-            <button className="icon-btn" title="Move down" onClick={(e) => (e.stopPropagation(), move(i, 1))}>
+            <button className="icon-btn" title="Move down" disabled={!!platform} onClick={(e) => (e.stopPropagation(), move(i, 1))}>
               ↓
             </button>
             <button className="icon-btn" title="Delete" onClick={(e) => (e.stopPropagation(), onChange({ snippets: list.filter((x) => x.id !== sn.id) }))}>

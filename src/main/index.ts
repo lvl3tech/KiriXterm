@@ -1,6 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } from 'electron'
 import { existsSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { AI_INTEGRATIONS_ENABLED } from '@shared/features'
 import { AI_PRESETS, type AiProvider, type ChatMessage } from '@shared/ai'
 import { agentStatus, ensureNpmOnPath, findAgent, shellFor } from './agents'
 import type { Credential, ExportFormat, ExportScope, Folder, Handoff, Host, ImportSource, LocalTunnel, SaveOffer, Settings } from '@shared/types'
@@ -69,6 +70,7 @@ const mcp = new McpServer({
 })
 
 async function applyMcp(on: boolean) {
+  on = AI_INTEGRATIONS_ENABLED && on
   if (on && !mcp.running) await mcp.start().catch(() => undefined)
   if (!on && mcp.running) mcp.stop()
 }
@@ -506,7 +508,59 @@ function startLoginScript(id: string, host: Host) {
   })
 }
 
+function registerAiIpc() {
+  ipcMain.handle('ai:providers', () => store.listAiProviders())
+  ipcMain.handle('ai:saveProvider', (_e, p: AiProvider, key?: string) => store.saveAiProvider(p, key))
+  ipcMain.handle('ai:removeProvider', (_e, id: string) => store.removeAiProvider(id))
+  ipcMain.handle('ai:models', (_e, p: AiProvider, key?: string) =>
+    listModels(p, key || (p.id ? store.getAiKey(p.id) : undefined))
+  )
+  ipcMain.handle('ai:detectLocal', () => detectLocal())
+  ipcMain.handle('ai:envKeys', () => envKeys())
+  ipcMain.handle('ai:importEnvKey', async (_e, env: string) => {
+    const preset = AI_PRESETS.find((p) => p.envVar === env)
+    const key = preset?.envVar && process.env[preset.envVar]?.trim()
+    if (!preset || !key) return undefined
+    const { keyUrl: _k, envVar: _v, local: _l, blurb: _b, ...base } = preset
+    return store.saveAiProvider({ ...base, id: '' }, key)
+  })
+
+  // MCP
+  ipcMain.handle('mcp:status', () => ({ running: mcp.running, url: mcp.url }))
+  ipcMain.handle('mcp:setupCommand', (_e, client: 'claude' | 'codex') => {
+    lock.guard()
+    if (!mcp.running) throw new Error('Turn on the MCP server first.')
+    return client === 'codex'
+      ? `codex -c mcp_servers.kirixterm.url=${mcp.url} -c mcp_servers.kirixterm.http_headers.Authorization="Bearer ${mcp.bearer}"`
+      : `claude mcp add --transport http kirixterm ${mcp.url} --header "Authorization: Bearer ${mcp.bearer}"`
+  })
+
+  ipcMain.handle('ai:chat', (e, providerId: string, messages: ChatMessage[]) => {
+    lock.guard()
+    const p = store.listAiProviders().find((x) => x.id === providerId)
+    if (!p) throw new Error('Pick an AI provider first.')
+    return startChat(e.sender, p, store.getAiKey(p.id), messages)
+  })
+  ipcMain.on('ai:cancel', (_e, id: string) => cancelChat(id))
+  ipcMain.handle('ai:openAgent', (e, agentId: string, cols: number, rows: number) => {
+    const agent = findAgent(agentId)
+    if (!agent) throw new Error('Unknown agent')
+    // npm installs CLIs as .cmd shims on Windows, so start them through cmd.exe.
+    const run = agentLaunch(agent.id, agent.command, { mcp, dataDir: store.dataDir() })
+    return openLocal(e.sender, shellFor(agent.id, agent.name, run.command, true), cols, rows, run.env)
+  })
+  ipcMain.handle('ai:agentStatus', (_e, agentId: string) => agentStatus(agentId))
+  ipcMain.handle('ai:installAgent', (e, agentId: string, cols: number, rows: number) => {
+    const agent = findAgent(agentId)
+    if (!agent?.pkg) throw new Error('This agent has no installer.')
+    // Only our own catalogue's package names reach the command line.
+    if (!/^@?[a-z0-9][\w.-]*(\/[\w.-]+)?$/i.test(agent.pkg)) throw new Error('Bad package name')
+    return openLocal(e.sender, shellFor('install-' + agent.id, 'Install ' + agent.name, `npm install -g ${agent.pkg}`, false), cols, rows)
+  })
+}
+
 function registerIpcRest() {
+  if (AI_INTEGRATIONS_ENABLED) registerAiIpc()
   ipcMain.handle('tunnels:list', (e, id: string) => {
     lock.guard()
     return tunnelsFor(e.sender, id).list()
@@ -555,21 +609,6 @@ function registerIpcRest() {
     return next
   })
 
-  ipcMain.handle('ai:providers', () => store.listAiProviders())
-  ipcMain.handle('ai:saveProvider', (_e, p: AiProvider, key?: string) => store.saveAiProvider(p, key))
-  ipcMain.handle('ai:removeProvider', (_e, id: string) => store.removeAiProvider(id))
-  ipcMain.handle('ai:models', (_e, p: AiProvider, key?: string) =>
-    listModels(p, key || (p.id ? store.getAiKey(p.id) : undefined))
-  )
-  ipcMain.handle('ai:detectLocal', () => detectLocal())
-  ipcMain.handle('ai:envKeys', () => envKeys())
-  ipcMain.handle('ai:importEnvKey', async (_e, env: string) => {
-    const preset = AI_PRESETS.find((p) => p.envVar === env)
-    const key = preset?.envVar && process.env[preset.envVar]?.trim()
-    if (!preset || !key) return undefined
-    const { keyUrl: _k, envVar: _v, local: _l, blurb: _b, ...base } = preset
-    return store.saveAiProvider({ ...base, id: '' }, key)
-  })
   ipcMain.on('app:openExternal', (_e, url: string) => {
     if (/^https:\/\//.test(url)) shell.openExternal(url)
   })
@@ -624,15 +663,6 @@ function registerIpcRest() {
   ipcMain.handle('updates:check', () => runUpdateCheck(true))
   ipcMain.handle('updates:last', () => lastUpdate)
 
-  // MCP
-  ipcMain.handle('mcp:status', () => ({ running: mcp.running, url: mcp.url }))
-  ipcMain.handle('mcp:setupCommand', (_e, client: 'claude' | 'codex') => {
-    lock.guard()
-    if (!mcp.running) throw new Error('Turn on the MCP server first.')
-    return client === 'codex'
-      ? `codex -c mcp_servers.kirixterm.url=${mcp.url} -c mcp_servers.kirixterm.http_headers.Authorization="Bearer ${mcp.bearer}"`
-      : `claude mcp add --transport http kirixterm ${mcp.url} --header "Authorization: Bearer ${mcp.bearer}"`
-  })
   ipcMain.handle('app:systemInfo', () => ({
     version: app.getVersion(),
     os: osRelease(),
@@ -640,28 +670,6 @@ function registerIpcRest() {
     electron: process.versions.electron,
     chrome: process.versions.chrome
   }))
-  ipcMain.handle('ai:chat', (e, providerId: string, messages: ChatMessage[]) => {
-    lock.guard()
-    const p = store.listAiProviders().find((x) => x.id === providerId)
-    if (!p) throw new Error('Pick an AI provider first.')
-    return startChat(e.sender, p, store.getAiKey(p.id), messages)
-  })
-  ipcMain.on('ai:cancel', (_e, id: string) => cancelChat(id))
-  ipcMain.handle('ai:openAgent', (e, agentId: string, cols: number, rows: number) => {
-    const agent = findAgent(agentId)
-    if (!agent) throw new Error('Unknown agent')
-    // npm installs CLIs as .cmd shims on Windows, so start them through cmd.exe.
-    const run = agentLaunch(agent.id, agent.command, { mcp, dataDir: store.dataDir() })
-    return openLocal(e.sender, shellFor(agent.id, agent.name, run.command, true), cols, rows, run.env)
-  })
-  ipcMain.handle('ai:agentStatus', (_e, agentId: string) => agentStatus(agentId))
-  ipcMain.handle('ai:installAgent', (e, agentId: string, cols: number, rows: number) => {
-    const agent = findAgent(agentId)
-    if (!agent?.pkg) throw new Error('This agent has no installer.')
-    // Only our own catalogue's package names reach the command line.
-    if (!/^@?[a-z0-9][\w.-]*(\/[\w.-]+)?$/i.test(agent.pkg)) throw new Error('Bad package name')
-    return openLocal(e.sender, shellFor('install-' + agent.id, 'Install ' + agent.name, `npm install -g ${agent.pkg}`, false), cols, rows)
-  })
 
   const from = (e: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) => BrowserWindow.fromWebContents(e.sender)
   ipcMain.on('window:minimize', (e) => from(e)?.minimize())

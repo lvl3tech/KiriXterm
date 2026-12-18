@@ -4,11 +4,13 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { join } from 'node:path'
 import { DEFAULT_SETTINGS, type Credential, type Folder, type Host, type Settings, type TrashEntry } from '@shared/types'
 import type { AiProvider } from '@shared/ai'
+import { addArubaSnippets, ARUBA_SNIPPET_LIBRARY_VERSION } from '@shared/arubaSnippets'
 import * as lib from './library'
 import type { KiriFolder } from './exporters'
 
 interface StoreFile extends lib.Library {
   version: 2
+  arubaSnippetLibraryVersion: number
   settings: Settings
 }
 
@@ -24,6 +26,7 @@ let cache: StoreFile | undefined
 function empty(): StoreFile {
   return {
     version: 2,
+    arubaSnippetLibraryVersion: ARUBA_SNIPPET_LIBRARY_VERSION,
     hosts: [],
     folders: [],
     credentials: [],
@@ -44,11 +47,15 @@ function load(): StoreFile {
   } catch {
     raw = undefined
   }
-  cache = { ...empty(), ...raw, version: 2, settings: { ...DEFAULT_SETTINGS, ...raw?.settings } }
+  const needsArubaSnippets = !!raw && (raw.arubaSnippetLibraryVersion ?? 0) < ARUBA_SNIPPET_LIBRARY_VERSION
+  const settings = { ...DEFAULT_SETTINGS, ...raw?.settings }
+  if (needsArubaSnippets && Array.isArray(raw?.settings?.snippets)) settings.snippets = addArubaSnippets(raw.settings.snippets)
+  cache = { ...empty(), ...raw, version: 2, settings }
+  if (needsArubaSnippets) cache.arubaSnippetLibraryVersion = ARUBA_SNIPPET_LIBRARY_VERSION
   // Old versions stored flat "A / B / C" group names; convert them to nested folders once.
   const migrated = lib.migrate(cache)
   const purged = lib.purgeExpired(cache)
-  if (raw && (raw.version !== 2 || migrated || purged)) {
+  if (raw && (raw.version !== 2 || migrated || purged || needsArubaSnippets)) {
     if (raw.version !== 2 && existsSync(file())) writeFileSync(file() + '.v1.bak', readFileSync(file()))
     persist()
   }

@@ -2,7 +2,7 @@
 
 This build combines the KiriXshell workspace design with the desktop features from KiriXterm 0.7.1 at commit `0aa0993e76dc54e7a66b28163c1764e81d2374ec`. It keeps local SSH tunnels and imports older KiriXshell session JSON files, including pinned host keys.
 
-Run `npm run dist:win:x64` on Windows to build `dist/KiriXshell-Setup-0.7.1-x64.exe`. To move sessions from the earlier KiriXshell build, export them from Settings and choose **KiriXshell session JSON** under **Import sessions**.
+Run `npm run dist:win:x64` on Windows to build `dist/KiriXshell-Setup-0.7.2-x64.exe`. To move sessions from the earlier KiriXshell build, export them from Settings and choose **KiriXshell session JSON** under **Import sessions**.
 
 ## KiriXterm features
 
@@ -57,27 +57,16 @@ The desktop client supports light and dark themes, native Windows window control
   to **Recently deleted** for 30 days.
 - **Settings** (`Ctrl+,`, searchable): appearance (dark / light / follow Windows, accent, text size, density, sidebar width),
   hosts, terminal (font, cursor, scrollback, copy on select, right-click paste, multi-line paste warning, bell, default shell),
-  connections (keepalive, timeout, default user), credentials, AI & integrations, Recently deleted.
+  connections (keepalive, timeout, default user), credentials, Recently deleted.
 - **Import** from PuTTY/KiTTY (registry or `.reg`), MobaXterm (`MobaXterm.ini` / `.mxtsessions`), Tabby (`config.yaml`),
   OpenSSH (`~/.ssh/config`, with `Include`), WinSCP (`WinSCP.ini` or registry) and SecureCRT (session folder).
   You preview and tick what to import; duplicates are skipped; nothing in the other app is changed.
 - **Export**: right-click a host or folder › Export, or use the export button above the host list for everything. Formats:
   a KiriXterm file (re-imports with folders and shared credentials; saved passwords only if you choose to include them,
   encrypted with a passphrase you pick), MobaXterm `.mxtsessions`, OpenSSH config, or CSV.
-- **AI sidebar** (`Ctrl+Shift+A`):
-  - Chat with Anthropic (Claude) or any OpenAI-compatible provider: OpenAI, OpenRouter, DeepSeek, Kimi, GLM, Qwen (Alibaba), Groq,
-    Mistral, Ollama, LM Studio, or a custom URL. Connecting is one card: paste a key, KiriXterm tests it and lists the models.
-    Ollama and LM Studio running on your PC are found automatically, and keys in environment variables (such as
-    `ANTHROPIC_API_KEY`) can be imported with one click.
-    It can include the terminal selection or recent output, and every code block has **Insert** (types it into the active terminal
-    without pressing Enter) and **Copy**. Nothing runs by itself. API keys are DPAPI-encrypted.
-    Errors say what to do, for example "this account has no credits" with a link to the provider's billing page.
-  - **Agent tabs** run Claude Code, Codex CLI, Gemini CLI, Qwen Code or your own command in an embedded terminal. If an agent
-    isn't installed, the tab shows an Install button (runs `npm install -g …` where you can watch it) instead of an error.
-    Pick which agents get a tab in Settings › AI.
 - **SFTP panel** (`Ctrl+Shift+F`) on the focused SSH tab's connection: browse, double-click to download, Upload button or
   drag files from Explorer, new folder.
-- **Status bar** with connection count, the focused session's address and terminal size, and Split / SFTP / AI toggles.
+- **Status bar** with connection count, the focused session's address and terminal size, and Split / SFTP toggles.
 - **Quick connect** palette (`Ctrl+K`, searches folder names too), new local tab (`Ctrl+Shift+T`), close tab (`Ctrl+Shift+W`
   or middle-click), next tab (`Ctrl+Tab`), jump to tab (`Ctrl+1`…`Ctrl+9`), a list of all tabs, and mouse-wheel tab scrolling.
 - **Resizable layout**: drag the edges of the sidebar, AI panel, split panes and SFTP panel. Sizes are remembered;
@@ -111,10 +100,13 @@ The desktop client supports light and dark themes, native Windows window control
 - **Settings as JSON**: edit all settings at once, with checks before anything changes.
 - **New version notice**: checks GitHub releases once a day (stable, or stable and beta, or never). Nothing downloads by
   itself.
-- **Ask AI about this output** (`Ctrl+Shift+X`, or right-click a tab): sends the selection or recent output to the AI chat.
-- **MCP server** (off by default): Claude Code and Codex in the AI panel can list tabs and hosts, read a tab's output and
-  suggest commands. A suggestion is a card with Insert and Copy; nothing runs unless you press Enter. Local only, with a key
-  that changes on every start.
+## Aruba snippet library
+
+Open **Snippets** in a terminal or **Settings → Snippets & sending**. Filter by Aruba AOS-Switch, Aruba AOS-CX, or ArubaOS 8 controllers. Each built-in snippet inserts a read-only `show` command. Press Enter in the terminal when you’re ready to run it. Commands that need a port or client MAC prompt for the value first.
+
+The library covers common port, VLAN, LLDP, MAC table, PoE, spanning-tree, and event checks on switches, and AP, client, and managed-device checks on controllers. Availability depends on the device model, ArubaOS version, and CLI context. [AOS-Switch CLI](https://arubanetworking.hpe.com/techdocs/AOS-S/16.11/FCI/content/fci/s%20commands%2016.08.htm) · [AOS-CX CLI](https://arubanetworking.hpe.com/techdocs/AOS-CX/10.18.xxxx/HTML/CLI_6200/interface-commands/show-interface.html) · [ArubaOS 8 CLI](https://arubanetworking.hpe.com/techdocs/CLI-Bank/Content/aos8/sh-ap.htm)
+
+AI chat, provider integration, agent tabs, and the local MCP server are disabled in this release. Existing saved provider settings remain in the user profile.
 
 ## Not yet
 
@@ -123,7 +115,7 @@ yet), keychain, sync, Termius import, auto-update, code signing.
 
 ## Get the installer
 
-Download the [KiriXshell 0.7.1 Windows x64 installer](https://github.com/lvl3tech/KiriXterm/releases/tag/kirixshell-v0.7.1). The installer includes the desktop runtime and is unsigned.
+Download the [KiriXshell 0.7.2 Windows x64 installer](https://github.com/lvl3tech/KiriXterm/releases/tag/kirixshell-v0.7.2). The installer includes the desktop runtime and is unsigned.
 
 ## Run from source on Windows
 
@@ -142,10 +134,10 @@ If an earlier install failed, delete the `node_modules` folder first and run `np
 ## Layout
 
 ```
-src/main/          Electron main process: window, IPC, SSH (ssh2), local shells (node-pty), store, AI
+src/main/          Electron main process: window, IPC, SSH (ssh2), local shells (node-pty), store
 src/main/importers One parser per app; pure functions, tested in test/importers.test.ts
 src/preload/       The window.kiri API exposed to the UI (context isolation on, sandboxed)
-src/renderer/      React UI: sidebar, tabs, xterm.js terminals, import dialog, AI panel
+src/renderer/      React UI: sidebar, tabs, xterm.js terminals, import dialog, snippet picker
 src/shared/        Types shared by both sides
 ```
 
