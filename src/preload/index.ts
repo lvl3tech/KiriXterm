@@ -70,6 +70,11 @@ const api: KiriApi = {
     showLog: (path) => ipcRenderer.send('session:showLog', path),
     sendText: (id, text) => ipcRenderer.invoke('session:sendText', id, text)
   },
+  tunnels: {
+    list: (id) => ipcRenderer.invoke('tunnels:list', id),
+    open: (id, spec) => ipcRenderer.invoke('tunnels:open', id, spec),
+    close: (id, port) => ipcRenderer.invoke('tunnels:close', id, port)
+  },
   sftp: {
     list: (id, dir) => ipcRenderer.invoke('sftp:list', id, dir),
     mkdir: (id, path) => ipcRenderer.invoke('sftp:mkdir', id, path),
@@ -101,6 +106,7 @@ const api: KiriApi = {
     installAgent: (id, c, r) => ipcRenderer.invoke('ai:installAgent', id, c, r)
   },
   app: {
+    saveTranscript: (title, text) => ipcRenderer.invoke('app:saveTranscript', title, text),
     openExternal: (url) => ipcRenderer.send('app:openExternal', url),
     version: () => ipcRenderer.invoke('app:version'),
     systemInfo: () => ipcRenderer.invoke('app:systemInfo'),

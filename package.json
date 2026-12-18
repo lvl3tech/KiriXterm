@@ -1,6 +1,6 @@
 {
-  "name": "kirixterm",
-  "productName": "KiriXterm",
+  "name": "kirixshell",
+  "productName": "KiriXshell",
   "version": "0.7.1",
   "description": "A modern SSH and terminal client for Windows with session import from PuTTY, MobaXterm, Tabby, OpenSSH, WinSCP and SecureCRT.",
   "main": "out/main/index.js",
@@ -13,7 +13,8 @@
     "test": "vitest run",
     "dist:win": "electron-vite build && electron-builder --win --x64 --arm64 --publish never",
     "predev": "node -e \"require('electron')\"",
-    "prepreview": "node -e \"require('electron')\""
+    "prepreview": "node -e \"require('electron')\"",
+    "dist:win:x64": "electron-vite build && electron-builder --win --x64 --publish never"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.22.0",

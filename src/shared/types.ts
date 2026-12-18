@@ -19,6 +19,12 @@ export interface SaveOffer {
 
 export type Protocol = 'ssh' | 'telnet' | 'local' | 'serial' | 'rdp' | 'sftp'
 
+export interface LocalTunnel {
+  localPort: number
+  targetHost: string
+  targetPort: number
+}
+
 export type AuthMethod = 'password' | 'key' | 'agent' | 'interactive'
 
 /** A saved connection, as shown in the sidebar. */
@@ -37,6 +43,8 @@ export interface Host {
   port?: number
   username?: string
   auth?: AuthMethod
+  /** Optional SHA256 fingerprint supplied by the server administrator. */
+  hostKeyFingerprint?: string
   /** Path to a private key file on disk. */
   keyPath?: string
   /** Set when a password is kept in the encrypted vault. Never holds the password itself. */
@@ -185,7 +193,7 @@ export interface FolderStats {
   folders: number
 }
 
-export type ImportSource = 'putty' | 'mobaxterm' | 'tabby' | 'openssh' | 'winscp' | 'securecrt' | 'termius' | 'kirixterm'
+export type ImportSource = 'putty' | 'mobaxterm' | 'tabby' | 'openssh' | 'winscp' | 'securecrt' | 'termius' | 'kirixterm' | 'kirixshell'
 
 /** What to export: one host, a folder with everything under it, or every host. */
 export type ExportScope = { kind: 'all' } | { kind: 'folder'; id: string } | { kind: 'host'; id: string }
@@ -356,11 +364,11 @@ export interface Settings {
 }
 
 export const DEFAULT_SETTINGS: Settings = {
-  theme: 'system',
-  accent: '#7c5cff',
+  theme: 'light',
+  accent: '#6246d8',
   uiFontSize: 13,
   density: 'comfortable',
-  sidebarWidth: 272,
+  sidebarWidth: 231,
   aiWidth: 360,
   sftpHeight: 240,
   splitRatio: 0.5,
@@ -375,7 +383,7 @@ export const DEFAULT_SETTINGS: Settings = {
   lockWithWindows: false,
   autoBackup: true,
   backupKeep: 10,
-  updateChannel: 'stable',
+  updateChannel: 'off',
   mcpServer: false,
   vibrancy: 'none',
   hostSort: 'name',
@@ -504,6 +512,11 @@ export interface KiriApi {
     /** Types text into a session, paced by the host's paste delays. */
     sendText(sessionId: string, text: string): Promise<void>
   }
+  tunnels: {
+    list(sessionId: string): Promise<LocalTunnel[]>
+    open(sessionId: string, spec: LocalTunnel): Promise<LocalTunnel>
+    close(sessionId: string, localPort: number): Promise<void>
+  }
   sftp: {
     list(sessionId: string, dir: string): Promise<{ path: string; entries: RemoteEntry[] }>
     mkdir(sessionId: string, path: string): Promise<void>
@@ -540,6 +553,7 @@ export interface KiriApi {
   }
   settings: { get(): Promise<Settings>; set(s: Partial<Settings>): Promise<Settings> }
   app: {
+    saveTranscript(title: string, text: string): Promise<void>
     openExternal(url: string): void
     version(): Promise<string>
     /** App, Windows and Electron versions for a bug report. Nothing about the user or their hosts. */

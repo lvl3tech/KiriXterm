@@ -42,7 +42,7 @@ export function DetachedApp({ token }: { token: string }) {
     st.setProperty('--ui-size', `${settings.uiFontSize}px`)
   }, [settings.accent, settings.uiFontSize])
   useEffect(() => {
-    if (tab) document.title = `${tab.title} · KiriXterm`
+    if (tab) document.title = `${tab.title} · KiriXshell`
   }, [tab])
 
   const moveBack = async () => {
@@ -74,7 +74,7 @@ export function DetachedApp({ token }: { token: string }) {
     <div className="detached" style={{ fontSize: settings.uiFontSize }}>
       <header className="titlebar">
         <span className={'status ' + status} />
-        <span className="detached-title">{tab?.title ?? 'KiriXterm'}</span>
+        <span className="detached-title">{tab?.title ?? 'KiriXshell'}</span>
         <span className="drag-fill" />
         {error && <span className="detached-error">{error}</span>}
         {tab?.kind === 'host' && (

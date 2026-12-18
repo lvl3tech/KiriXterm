@@ -1,10 +1,12 @@
-# KiriXterm
+# KiriXshell
 
-A modern SSH and terminal client for Windows. It has a calm "Graphite" look with dark and light themes and native
-Windows window buttons (with Snap Layouts). It also imports your saved sessions from other apps in one click.
+This build combines the KiriXshell workspace design with the desktop features from KiriXterm 0.7.1 at commit `0aa0993e76dc54e7a66b28163c1764e81d2374ec`. It keeps local SSH tunnels and imports older KiriXshell session JSON files, including pinned host keys.
 
+Run `npm run dist:win:x64` on Windows to build `dist/KiriXshell-Setup-0.7.1-x64.exe`. To move sessions from the earlier KiriXshell build, export them from Settings and choose **KiriXshell session JSON** under **Import sessions**.
 
-## What works in this first version
+## KiriXterm features
+
+The desktop client supports light and dark themes, native Windows window controls with Snap Layouts, and saved-session imports from other terminal clients.
 
 - **Tabs and split panes** (`Ctrl+Shift+D` splits the current tab into a second connection side by side) for SSH and local shells (PowerShell 7, Windows PowerShell, CMD, WSL, Git Bash are detected).
 - **SSH** with password, private key, SSH agent (Windows OpenSSH agent) and keyboard-interactive / 2FA prompts.
@@ -116,15 +118,12 @@ Windows window buttons (with Snap Layouts). It also imports your saved sessions 
 
 ## Not yet
 
-Port forwarding, more than two panes, SFTP rename/delete, RDP and VNC connections (imported and shown, but can't connect
+More than two panes, SFTP rename/delete, RDP and VNC connections (imported and shown, but can't connect
 yet), keychain, sync, Termius import, auto-update, code signing.
 
 ## Get the installer
 
-Every push to `main` builds a Windows installer with GitHub Actions (`.github/workflows/build-windows.yml`).
-Open the repo's **Actions** tab, pick the latest "Build Windows installer" run, and download **KiriXterm-Windows-Setup**
-from Artifacts. Pushing a tag like `v0.2.0` also publishes it as a GitHub Release.
-The installer isn't code-signed yet, so Windows SmartScreen will warn you: click "More info", then "Run anyway".
+Download the [KiriXshell 0.7.1 Windows x64 installer](https://github.com/lvl3tech/KiriXterm/releases/tag/kirixshell-v0.7.1). The installer includes the desktop runtime and is unsigned.
 
 ## Run from source on Windows
 
@@ -132,11 +131,10 @@ You only need Node.js 22 or newer. No Visual Studio or C++ tools are required: t
 serial port module (`serialport`) ship prebuilt Windows binaries.
 
 ```powershell
-npm.cmd install        # in PowerShell use npm.cmd, or allow scripts once with:
-                       #   Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+npm.cmd ci
 npm.cmd run dev        # first run downloads Electron (~100 MB), then starts the app
-npm.cmd test           # importer tests
-npm.cmd run dist:win   # builds dist\KiriXterm-Setup-0.1.0.exe
+npm.cmd test
+npm.cmd run dist:win:x64
 ```
 
 If an earlier install failed, delete the `node_modules` folder first and run `npm.cmd install` again.

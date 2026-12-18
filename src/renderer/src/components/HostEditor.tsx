@@ -26,7 +26,8 @@ export function HostEditor({ host, folderId, folders, credentials, hosts = [], o
   const [h, setH] = useState<Host>(host ?? { id: '', name: '', protocol: 'ssh', port: 22, auth: 'password', folderId })
   const [pw, setPw] = useState<string>()
   const set = <K extends keyof Host>(k: K, v: Host[K]) => setH((x) => ({ ...x, [k]: v }))
-  const valid = h.name.trim() && h.host?.trim()
+  const valid = h.name.trim() && h.host?.trim() &&
+    (h.protocol !== 'ssh' || !h.hostKeyFingerprint || /^SHA256:[A-Za-z0-9+/]{43}$/.test(h.hostKeyFingerprint))
   const options = useMemo(() => folderOptions(buildTree(folders, [], 'name')), [folders])
   const cred = credentials.find((c) => c.id === h.credentialId)
   const isSsh = h.protocol === 'ssh'
@@ -69,7 +70,7 @@ export function HostEditor({ host, folderId, folders, credentials, hosts = [], o
           if (valid) onSave(h, pw || undefined)
         }}
       >
-        <h2>{host ? 'Edit host' : 'New host'}</h2>
+        <h2>{host ? 'Edit saved session' : 'New connection'}</h2>
         <label>
           Name
           <input autoFocus value={h.name} onChange={(e) => set('name', e.target.value)} placeholder="Production web" />
@@ -85,6 +86,13 @@ export function HostEditor({ host, folderId, folders, credentials, hosts = [], o
         )}
         {!network && h.protocol !== 'local' && (
           <div className="info-box">{h.protocol.toUpperCase()} connections aren't supported yet. Switch to SSH, Telnet or Serial to use this host now.</div>
+        )}
+        {isSsh && (
+          <label>
+            Host key fingerprint (optional)
+            <input value={h.hostKeyFingerprint ?? ''} onChange={(e) => set('hostKeyFingerprint', e.target.value.trim() || undefined)} placeholder="SHA256:…" spellCheck={false} />
+            <span className="hint">Use a fingerprint from your server administrator to pin the host key.</span>
+          </label>
         )}
         {h.protocol === 'telnet' && <div className="info-box">Telnet isn't encrypted: passwords cross the network in plain text. Use it for lab gear and devices without SSH.</div>}
         {isSerial ? (

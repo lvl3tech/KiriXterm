@@ -4,7 +4,7 @@ import type { McpSuggestion, UpdateInfo } from '@shared/types'
 import { terminals } from '../terminals'
 import { Logo } from './Logo'
 
-/** Covers the whole window while KiriXterm is locked. Sessions stay connected underneath. */
+/** Covers the whole window while KiriXshell is locked. Sessions stay connected underneath. */
 export function LockScreen() {
   const [locked, setLocked] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -34,7 +34,7 @@ export function LockScreen() {
     >
       <div className="lock-card">
         <Logo size={44} />
-        <h2>KiriXterm is locked</h2>
+        <h2>KiriXshell is locked</h2>
         <p className="hint">Your connections are still up. Unlock with your face, fingerprint or Windows Hello PIN.</p>
         <button className="btn primary" autoFocus disabled={busy} onClick={unlock}>
           <Lock size={14} /> {busy ? 'Waiting for Windows Hello…' : 'Unlock'}

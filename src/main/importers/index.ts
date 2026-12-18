@@ -5,6 +5,7 @@ import { basename, dirname, join, relative } from 'node:path'
 import { promisify } from 'node:util'
 import type { ImportResult, ImportSource } from '@shared/types'
 import { decodeText } from './ini'
+import { parseKiriXshell } from './kirixshell'
 import { parseKiri } from '../exporters'
 import { parseMobaXterm } from './mobaxterm'
 import { parseOpenSsh } from './openssh'
@@ -64,7 +65,8 @@ export const LABELS: Record<ImportSource, string> = {
   winscp: 'WinSCP',
   securecrt: 'SecureCRT',
   termius: 'Termius',
-  kirixterm: 'KiriXterm export'
+  kirixterm: 'KiriXterm export',
+  kirixshell: 'KiriXshell session JSON'
 }
 
 export async function detectSources() {
@@ -76,7 +78,8 @@ export async function detectSources() {
     winscp: { available: !!paths.winscpIni() || (await regExists(WINSCP_KEY)), path: paths.winscpIni() ?? WINSCP_KEY },
     securecrt: { available: !!paths.securecrt(), path: paths.securecrt() },
     // Only from a file someone exported; there is no default location.
-    kirixterm: { available: false, path: undefined }
+    kirixterm: { available: false, path: undefined },
+    kirixshell: { available: false, path: undefined }
   }
   return (Object.keys(found) as (keyof typeof found)[]).map((source) => ({ source, label: LABELS[source], ...found[source] }))
 }
@@ -123,6 +126,10 @@ export async function runImport(source: ImportSource, filePath?: string): Promis
         })
       return mergeResults('securecrt', parts)
     }
+    case 'kirixshell':
+      if (!filePath) throw new Error('Pick a KiriXshell session export.')
+      if (statSync(filePath).size > 1024 * 1024) throw new Error('The session export must be smaller than 1 MiB.')
+      return parseKiriXshell(read(filePath))
     case 'kirixterm':
       if (!filePath) throw new Error('Pick a .kirixterm file.')
       return parseKiri(read(filePath)).result

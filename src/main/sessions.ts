@@ -13,6 +13,7 @@ import { makeCodec } from './codec'
 import { SessionLog, type LogOptions } from './sessionLog'
 import { checkHostKey, fingerprint, trustHostKey } from './knownHosts'
 import { TelnetProtocol } from './telnet'
+import { localTunnels } from './tunnels'
 
 interface Session {
   write(data: string): void
@@ -22,6 +23,7 @@ interface Session {
   answer?: (text: string) => void
   /** SSH sessions only: opens (once) and returns an SFTP channel on the same connection. */
   sftp?: () => Promise<SFTPWrapper>
+  tunnels?: ReturnType<typeof localTunnels>
   /** Serial sessions only: sends a break signal. */
   sendBreak?: () => Promise<void>
   /** The saved host this session was opened for. */
@@ -149,6 +151,7 @@ export interface Hop {
   auth?: Host['auth']
   login: SshLogin
   legacySsh?: boolean
+  hostKeyFingerprint?: string
 }
 
 export function openSsh(wc: WebContents, host: Host, login: SshLogin, opts: SshOptions, cols: number, rows: number) {
@@ -156,6 +159,7 @@ export function openSsh(wc: WebContents, host: Host, login: SshLogin, opts: SshO
   const emit = emitter(wc, id)
   const codec = makeCodec(opts.encoding, opts.backspace)
   const conn = new Client()
+  const tunnels = localTunnels(conn)
   /** Jump host connections, closed with the session. */
   const hops: Client[] = []
   let stream: ClientChannel | undefined
@@ -173,6 +177,7 @@ export function openSsh(wc: WebContents, host: Host, login: SshLogin, opts: SshO
   const finish = (status: 'closed' | 'error', message?: string) => {
     if (closed) return
     closed = true
+    tunnels.closeAll()
     emit.status(status, message)
     for (const c of hops) c.end()
     sessions.delete(id)
@@ -185,12 +190,14 @@ export function openSsh(wc: WebContents, host: Host, login: SshLogin, opts: SshO
     resize: (c, r) => stream?.setWindow(r, c, 0, 0),
     close: () => {
       userClosed = true
+      tunnels.closeAll()
       conn.end()
       for (const c of hops) c.end()
       // A session still connecting through hops may have no conn events to report the close.
       setTimeout(() => finish('closed'), 2000)
     },
     answer: (t) => pendingAnswers.shift()?.(t),
+    tunnels,
     sftp: () =>
       (sftpPromise ??= new Promise<SFTPWrapper>((resolve, reject) =>
         conn.sftp((err, sftp) => {
@@ -203,7 +210,7 @@ export function openSsh(wc: WebContents, host: Host, login: SshLogin, opts: SshO
   }
   sessions.set(id, session)
 
-  const target: Hop = { name: host.name, host: host.host!, port: host.port ?? 22, auth: host.auth, login, legacySsh: opts.legacySsh }
+  const target: Hop = { name: host.name, host: host.host!, port: host.port ?? 22, auth: host.auth, login, legacySsh: opts.legacySsh, hostKeyFingerprint: host.hostKeyFingerprint }
   const route = [...(opts.jumps ?? []), target]
   const final = sshConfig(target, opts, ask, emit, true)
   if (!final) return id
@@ -212,7 +219,10 @@ export function openSsh(wc: WebContents, host: Host, login: SshLogin, opts: SshO
     const typed = final.typed()
     if (typed.password) opts.onTypedPassword?.(id, typed.password, typed.triedSaved)
     conn.shell({ term: opts.terminalType || 'xterm-256color', cols, rows }, (err, s) => {
-      if (err) return emit.status('error', err.message)
+      if (err) {
+        conn.end()
+        return finish('error', err.message)
+      }
       stream = s
       emit.status('connected')
       s.on('data', (d: Buffer) => emit.data(codec.decode(d)))
@@ -303,9 +313,14 @@ function sshConfig(
   // Verify the server's host key (trust on first use, warn loudly if it changed).
   const hostPort = `${hop.host}:${hop.port}`
   cfg.hostVerifier = ((key: Buffer, verify: (ok: boolean) => void) => {
+    const fp = fingerprint(key)
+    if (hop.hostKeyFingerprint) {
+      const ok = fp === hop.hostKeyFingerprint
+      if (!ok) emit.data(`\r\n${label}Host key fingerprint does not match the pinned key for ${hostPort}.\r\n`)
+      return verify(ok)
+    }
     const state = checkHostKey(hostPort, key)
     if (state === 'match') return verify(true)
-    const fp = fingerprint(key)
     const msg =
       state === 'new'
         ? `${label}The authenticity of host '${hostPort}' can't be established.\r\nKey fingerprint is ${fp}.\r\nTrust this host? (yes/no): `
@@ -635,6 +650,15 @@ export const sessionOps = {
   }
 }
 
+
+export function tunnelsFor(wc: WebContents, id: string) {
+  const owner = owners.get(id)
+  const tunnels = sessions.get(id)?.tunnels
+  if (owner?.wc !== wc || owner.status !== 'connected' || !tunnels) {
+    throw new Error('Focus a connected SSH terminal in this window first.')
+  }
+  return tunnels
+}
 
 async function sftpOf(id: string) {
   const s = sessions.get(id)

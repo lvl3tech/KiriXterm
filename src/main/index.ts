@@ -3,14 +3,14 @@ import { existsSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { AI_PRESETS, type AiProvider, type ChatMessage } from '@shared/ai'
 import { agentStatus, ensureNpmOnPath, findAgent, shellFor } from './agents'
-import type { Credential, ExportFormat, ExportScope, Folder, Handoff, Host, ImportSource, SaveOffer, Settings } from '@shared/types'
+import type { Credential, ExportFormat, ExportScope, Folder, Handoff, Host, ImportSource, LocalTunnel, SaveOffer, Settings } from '@shared/types'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { EXT as EXPORT_EXT, parseKiri, pickScope, toCsv, toKiri, toMobaXterm, toOpenSsh, type KiriExtras } from './exporters'
 import { randomUUID } from 'node:crypto'
 import { cancelChat, startChat } from './ai'
 import { detectLocal, envKeys, listModels } from './aiModels'
 import { detectSources, runImport } from './importers'
-import { listSerialPorts, openLocal, openSerial, openSsh, openTelnet, sendPaced, sessionOps, sftpOps, type Hop, type SshLogin } from './sessions'
+import { listSerialPorts, openLocal, openSerial, openSsh, openTelnet, sendPaced, sessionOps, sftpOps, tunnelsFor, type Hop, type SshLogin } from './sessions'
 import { runLoginScript } from './loginScript'
 import { parseProxy } from './proxy'
 import { forgetHostKey, listKnownHosts } from './knownHosts'
@@ -93,7 +93,7 @@ function dropPending(sessionId: string) {
 const overlay = (dark: boolean) => ({
   color: '#00000000',
   symbolColor: dark ? '#d8d8e0' : '#3a3a40',
-  height: 48
+  height: 65
 })
 
 /** Passwords from an unlocked KiriXterm file, held until the user confirms the import. */
@@ -111,7 +111,7 @@ function createWindow(detached?: { token: string; at?: { x: number; y: number } 
   const isWin = process.platform === 'win32'
   const w = new BrowserWindow({
     width: detached ? 960 : 1280,
-    height: detached ? 600 : 800,
+    height: detached ? 600 : 900,
     // A tab dragged out opens where it was dropped.
     ...(detached?.at ? { x: Math.round(detached.at.x - 120), y: Math.round(detached.at.y - 20) } : {}),
     minWidth: detached ? 420 : 760,
@@ -120,6 +120,7 @@ function createWindow(detached?: { token: string; at?: { x: number; y: number } 
     // Native Windows caption buttons (with Snap Layouts) drawn over our own title bar.
     titleBarStyle: 'hidden',
     titleBarOverlay: overlay(nativeTheme.shouldUseDarkColors),
+    icon: join(__dirname, '../renderer/icon.png'),
     // Windows 11 Mica / Acrylic gives the translucent, Mac-like sidebar.
     backgroundMaterial: isWin && settings.vibrancy !== 'none' ? settings.vibrancy : undefined,
     backgroundColor: isWin && settings.vibrancy !== 'none' ? '#00000000' : nativeTheme.shouldUseDarkColors ? '#131316' : '#f4f4f7',
@@ -132,6 +133,7 @@ function createWindow(detached?: { token: string; at?: { x: number; y: number } 
   })
   w.once('ready-to-show', () => w.show())
   // Open links in the user's browser, never inside the app.
+  w.webContents.on('will-navigate', (event) => event.preventDefault())
   w.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//.test(url)) shell.openExternal(url)
     return { action: 'deny' }
@@ -179,7 +181,7 @@ function createWindow(detached?: { token: string; at?: { x: number; y: number } 
 function logDirFor(host?: Host): string {
   const settings = store.getSettings()
   const dir = (host && store.effectiveOptions(host).logDir) || settings.logDir
-  return dir ? expandPath(dir, process.env, homedir()) : join(app.getPath('documents'), 'KiriXterm', 'Logs')
+  return dir ? expandPath(dir, process.env, homedir()) : join(app.getPath('documents'), 'KiriXshell', 'Logs')
 }
 
 /** Starts logging a session to a new file named from the Settings pattern. */
@@ -192,7 +194,7 @@ function startLog(sessionId: string, host?: Host, title?: string): string {
     protocol: host?.protocol ?? 'local'
   })
   const what = host ? `${host.name} (${host.protocol === 'serial' ? host.host : `${host.protocol} ${host.host}:${host.port ?? ''}`})` : (title ?? 'Local shell')
-  return sessionOps.startLog(sessionId, path, { timestamps: settings.logTimestamps, raw: settings.logRaw }, `KiriXterm log: ${what}`)
+  return sessionOps.startLog(sessionId, path, { timestamps: settings.logTimestamps, raw: settings.logRaw }, `KiriXshell log: ${what}`)
 }
 
 /** Opens a host session and starts its log if the host (or Settings) says so. */
@@ -305,7 +307,7 @@ function registerIpc() {
     const r = await dialog.showOpenDialog(win!, {
       properties: ['openFile'],
       filters: [
-        { name: 'Session files', extensions: ['kirixterm', 'reg', 'ini', 'mxtsessions', 'ssh-config', 'yaml', 'yml', 'conf', 'config', 'xml'] },
+        { name: 'Session files', extensions: ['kirixterm', 'json', 'reg', 'ini', 'mxtsessions', 'ssh-config', 'yaml', 'yml', 'conf', 'config', 'xml'] },
         { name: 'All files', extensions: ['*'] }
       ]
     })
@@ -353,6 +355,7 @@ function registerIpc() {
             host: j.host!,
             port: j.port ?? 22,
             auth: j.auth,
+            hostKeyFingerprint: j.hostKeyFingerprint,
             legacySsh: store.effectiveOptions(j).legacySsh,
             login: {
               username: jl.username || settings.defaultUsername || undefined,
@@ -426,7 +429,7 @@ function registerIpc() {
   })
   ipcMain.on('session:answer', (_e, id: string, t: string) => sessionOps.answer(id, t))
   ipcMain.handle('session:sendEnable', (e, id: string): string | undefined => {
-    if (lock.locked) return 'KiriXterm is locked.'
+    if (lock.locked) return 'KiriXshell is locked.'
     if (sessionOps.ownerOf(id) !== e.sender) return 'That tab is not in this window.'
     return typeEnable(id)
   })
@@ -504,6 +507,18 @@ function startLoginScript(id: string, host: Host) {
 }
 
 function registerIpcRest() {
+  ipcMain.handle('tunnels:list', (e, id: string) => {
+    lock.guard()
+    return tunnelsFor(e.sender, id).list()
+  })
+  ipcMain.handle('tunnels:open', (e, id: string, spec: LocalTunnel) => {
+    lock.guard()
+    return tunnelsFor(e.sender, id).open(spec)
+  })
+  ipcMain.handle('tunnels:close', (e, id: string, port: number) => {
+    lock.guard()
+    tunnelsFor(e.sender, id).close(port)
+  })
 
   ipcMain.handle('sftp:list', (_e, id: string, dir: string) => sftpOps.list(id, dir))
   ipcMain.handle('sftp:mkdir', (_e, id: string, path: string) => sftpOps.mkdir(id, path))
@@ -558,6 +573,16 @@ function registerIpcRest() {
   ipcMain.on('app:openExternal', (_e, url: string) => {
     if (/^https:\/\//.test(url)) shell.openExternal(url)
   })
+  ipcMain.handle('app:saveTranscript', async (event, title: string, text: string) => {
+    lock.guard()
+    const parent = BrowserWindow.fromWebContents(event.sender)
+    if (!parent || typeof title !== 'string' || typeof text !== 'string' || Buffer.byteLength(text) > 16 * 1024 * 1024) {
+      throw new Error('Could not export this terminal history.')
+    }
+    const name = title.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 100) || 'terminal'
+    const result = await dialog.showSaveDialog(parent, { defaultPath: name + '.log' })
+    if (!result.canceled && result.filePath) writeFileSync(result.filePath, text, 'utf8')
+  })
   ipcMain.handle('app:version', () => app.getVersion())
 
   // App lock
@@ -572,15 +597,15 @@ function registerIpcRest() {
   ipcMain.handle('backup:saveAs', async (e) => {
     const w = BrowserWindow.fromWebContents(e.sender) ?? undefined
     const r = await dialog.showSaveDialog(w!, {
-      title: 'Save a backup of KiriXterm',
+      title: 'Save a backup of KiriXshell',
       defaultPath: `kirixterm-backup-${new Date().toISOString().slice(0, 10)}.json`,
-      filters: [{ name: 'KiriXterm backup', extensions: ['json'] }]
+      filters: [{ name: 'KiriXshell backup', extensions: ['json'] }]
     })
     return r.canceled || !r.filePath ? undefined : backupNow(store.filePath(), store.dataDir(), r.filePath)
   })
   ipcMain.handle('backup:pick', async (e) => {
     const w = BrowserWindow.fromWebContents(e.sender) ?? undefined
-    const r = await dialog.showOpenDialog(w!, { title: 'Restore KiriXterm from a backup', defaultPath: store.dataDir(), filters: [{ name: 'KiriXterm backup', extensions: ['json'] }], properties: ['openFile'] })
+    const r = await dialog.showOpenDialog(w!, { title: 'Restore KiriXshell from a backup', defaultPath: store.dataDir(), filters: [{ name: 'KiriXshell backup', extensions: ['json'] }], properties: ['openFile'] })
     if (r.canceled || !r.filePaths[0]) return undefined
     return { file: r.filePaths[0], ...readBackup(r.filePaths[0]) }
   })

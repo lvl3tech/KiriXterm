@@ -1,4 +1,4 @@
-import { AppWindow, Bot, ChevronDown, ChevronRight, Columns2, FileText, Megaphone, FolderTree, KeyRound, Moon, PanelLeft, Pencil, Plus, RotateCw, LayoutGrid, StickyNote, Search, Settings as SettingsIcon, Sun, X, Zap } from 'lucide-react'
+import { AppWindow, Bot, CodeXml, FolderOpen, Layers3, Link2, Network, PanelsTopLeft, ShieldCheck, SquareTerminal, ChevronDown, ChevronRight, Columns2, FileText, Megaphone, FolderTree, KeyRound, Moon, PanelLeft, Pencil, Plus, RotateCw, LayoutGrid, StickyNote, Search, Settings as SettingsIcon, Sun, X, Zap } from 'lucide-react'
 import { Fragment, type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { AiProvider } from '@shared/ai'
 import { DEFAULT_SERIAL, DEFAULT_SETTINGS, type Credential, type Folder, type Host, type ExportScope, type SessionStatus, type Workspace, type Settings, type ShellProfile, type TrashEntry } from '@shared/types'
@@ -13,6 +13,7 @@ import { LockScreen, McpSuggestions, UpdateNotice } from './components/Guard'
 import { ImportDialog } from './components/ImportDialog'
 import { Logo } from './components/Logo'
 import { SettingsPage, type SettingsSection } from './components/SettingsPage'
+import { TunnelDialog } from './components/TunnelDialog'
 import { SftpPanel } from './components/SftpPanel'
 import { Sidebar } from './components/Sidebar'
 import { TerminalView, type TabSpec } from './components/TerminalView'
@@ -66,7 +67,8 @@ export function App() {
   const [report, setReport] = useState<ReportKind>()
   const [sidebar, setSidebar] = useState(true)
   const [ai, setAi] = useState(() => localStorage.getItem('ai.open') === '1')
-  const [sftp, setSftp] = useState(false)
+  const [sftp, setSftp] = useState(true)
+  const [tunnelOpen, setTunnelOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState<SettingsSection>()
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('appearance')
   const [trashVersion, setTrashVersion] = useState(0)
@@ -562,7 +564,19 @@ export function App() {
   }, [tabs, status])
   const connectedCount = Object.values(status).filter((s) => s === 'connected').length
   const panes = [active, split].filter(Boolean) as string[]
-  const sftpSession = focusedTab?.kind === 'host' ? terminals.get(focusedTab.id)?.sessionId : undefined
+  const exportHistory = async () => {
+    if (!focusedTab) return
+    const terminal = terminals.get(focusedTab.id)?.term
+    if (!terminal) return
+    const buffer = terminal.buffer.active
+    const text = Array.from({ length: buffer.length }, (_, index) => buffer.getLine(index)?.translateToString(true) ?? '').join('\n')
+    try {
+      await k.app.saveTranscript(tabLabel(focusedTab), text)
+    } catch (e) {
+      flash(errText(e))
+    }
+  }
+  const sftpSession = focusedHost?.protocol === 'ssh' && focusedTab && status[focusedTab.id] === 'connected' ? terminals.get(focusedTab.id)?.sessionId : undefined
   const crumbs = focusedHost ? pathTo(byId, focusedHost.folderId) : []
 
   const tabTooltip = (t: TabSpec) => {
@@ -585,34 +599,46 @@ export function App() {
     >
       <header className="titlebar">
         <div className="brand">
-          <Logo />
-          <span>KiriXterm</span>
+          <Logo size={34} />
+          <span>Kiri<span className="brand-accent">X</span>shell</span>
         </div>
-        <button className="icon-btn nodrag" title="Toggle sidebar" onClick={() => setSidebar((s) => !s)}>
-          <PanelLeft size={15} />
-        </button>
+        <span className="workspace-name"><PanelsTopLeft size={15} /> Personal workspace</span>
         <span className="drag-fill" />
         <button className="cmdbar nodrag" onClick={() => setPalette(true)}>
-          <Search size={13} />
-          <span>Connect to a host or open a shell…</span>
+          <Search size={15} />
+          <span>Find a session or action…</span>
           <kbd>Ctrl K</kbd>
         </button>
-        <span className="drag-fill" />
         <button
-          className="icon-btn nodrag"
-          title={`Switch to ${dark ? 'light' : 'dark'} mode (more options in Settings › Appearance)`}
+          className="icon-btn nodrag theme-toggle"
+          title={`Switch to ${dark ? 'light' : 'dark'} mode`}
           onClick={() => updateSettings({ theme: dark ? 'light' : 'dark' })}
         >
-          {dark ? <Sun size={15} /> : <Moon size={15} />}
-        </button>
-        <button className={'icon-btn nodrag' + (ai ? ' on' : '')} title="AI assistant (Ctrl+Shift+A)" onClick={() => setAi((v) => !v)}>
-          <Bot size={16} />
+          {dark ? <Sun size={16} /> : <Moon size={16} />}
         </button>
         <button className={'icon-btn nodrag' + (settingsOpen ? ' on' : '')} title="Settings (Ctrl+,)" onClick={() => (settingsOpen ? setSettingsOpen(undefined) : openSettings(settingsSection))}>
-          <SettingsIcon size={15} />
+          <SettingsIcon size={17} />
         </button>
+        <button className="btn primary header-new" onClick={() => setEditing({})}><Plus size={16} /> New connection</button>
         <span className="caption-space" />
       </header>
+      <nav className="tool-rail" aria-label="Workspace tools">
+        <button className={sidebar ? 'on' : ''} title="Sessions" aria-pressed={sidebar} onClick={() => setSidebar((s) => !s)}>
+          <SquareTerminal size={19} />
+        </button>
+        <button className={sftp ? 'on' : ''} title="Remote files" aria-pressed={sftp} onClick={() => setSftp((s) => !s)}>
+          <FolderOpen size={19} />
+        </button>
+        <button title="Command snippets" onClick={() => focusedTab ? setSnipFor(focusedTab.id) : editSnippets()}>
+          <CodeXml size={19} />
+        </button>
+        <button className={tunnelOpen ? 'on' : ''} title="SSH tunnels" onClick={() => setTunnelOpen(true)}>
+          <Network size={19} />
+        </button>
+        <button className={ai ? 'on' : ''} title="AI assistant (Ctrl+Shift+A)" aria-pressed={ai} onClick={() => setAi((v) => !v)}>
+          <Bot size={19} />
+        </button>
+      </nav>
 
       {sidebar && (
         <Sidebar
@@ -655,9 +681,9 @@ export function App() {
         <Resizer
           axis="x"
           className="edge"
-          style={{ left: settings.sidebarWidth - 3 }}
+          style={{ left: settings.sidebarWidth + 55 }}
           title="Drag to resize the sidebar, double-click to reset"
-          {...resizeProps('sidebarWidth', (v, d) => clamp(v + d, 200, Math.min(640, window.innerWidth * 0.5)), 272)}
+          {...resizeProps('sidebarWidth', (v, d) => clamp(v + d, 200, Math.min(640, window.innerWidth * 0.5)), 231)}
         />
       )}
       {ai && (
@@ -671,6 +697,15 @@ export function App() {
       )}
 
       <main className="content">
+        <section className="workspace-heading">
+          <div>
+            <div className="workspace-heading-label"><Layers3 size={13} /> WORKSPACE</div>
+            <h1>Terminal Workspace</h1>
+            <p>Manage your sessions, terminals, and remote files.</p>
+          </div>
+          <span className="workspace-badge"><i /> Desktop workspace</span>
+        </section>
+        <section className="terminal-card" aria-label="Terminal workspace">
         <div className="tabbar">
           <div
             className="tabstrip"
@@ -776,6 +811,17 @@ export function App() {
               <span className="tab-count">{tabs.length}</span>
             </button>
           )}
+          <div className="terminal-tools">
+            <button className="icon-btn" title="Find in terminal" disabled={!focusedTab} onClick={() => focusedTab && terminals.get(focusedTab.id)?.openFind?.()}><Search size={16} /></button>
+            <button className={'icon-btn' + (split ? ' on' : '')} title="Split terminal" disabled={!active} onClick={splitRight}><Columns2 size={16} /></button>
+            <button className="icon-btn" title="Export terminal history" disabled={!focusedTab} onClick={exportHistory}><FileText size={16} /></button>
+            <button className={'icon-btn' + (commandBar ? ' on' : '')} title="Send to many" onClick={() => setCommandBar((v) => !v)}><Megaphone size={16} /></button>
+          </div>
+        </div>
+        <div className="terminal-meta">
+          <Link2 size={14} />
+          <span>{focusedHost?.host ? `${focusedHost.username ? focusedHost.username + '@' : ''}${focusedHost.host}${focusedHost.port ? ' · ' + focusedHost.port : ''}` : focusedTab ? tabLabel(focusedTab) : 'No active terminal'}</span>
+          {focusedTab && <span className="terminal-state"><i className={'status ' + (status[focusedTab.id] ?? 'connecting')} />{status[focusedTab.id] ?? 'connecting'}</span>}
         </div>
 
         <div
@@ -794,7 +840,7 @@ export function App() {
           {tabs.length === 0 && (
             <div className="welcome">
               <Logo size={44} />
-              <h1>KiriXterm</h1>
+              <h2>No terminal open</h2>
               <p>
                 Double-click a host to connect, or press <kbd>Ctrl</kbd> <kbd>K</kbd>.
               </p>
@@ -850,9 +896,15 @@ export function App() {
             )
           })}
         </div>
+        <div className="terminal-footer">
+          <span><ShieldCheck size={13} /> {focusedHost?.protocol.toUpperCase() ?? (focusedTab ? 'Local shell' : 'Terminal')}</span>
+          <span>{focusedTab && sizes[focusedTab.id]} <button onClick={() => focusedTab ? setSnipFor(focusedTab.id) : editSnippets()}><CodeXml size={13} /> Snippets</button></span>
+        </div>
+        </section>
 
         {sftp && (
           <SftpPanel
+            key={sftpSession ?? 'inactive'}
             sessionId={sftpSession}
             title={focusedTab?.title ?? ''}
             height={settings.sftpHeight}
@@ -863,6 +915,10 @@ export function App() {
                 {...resizeProps('sftpHeight', (v, d) => clamp(v - d, 120, window.innerHeight * 0.7), 240)}
               />
             }
+            requestFolderName={async () => {
+              const result = await ask({ title: 'New remote folder', input: { label: 'Folder name' }, confirmLabel: 'Create folder' })
+              return result.ok ? result.text : undefined
+            }}
             onClose={() => setSftp(false)}
           />
         )}
@@ -886,8 +942,9 @@ export function App() {
           />
         )}
         {notesOpen && !settingsOpen && focusedHost && <HostNotes key={focusedHost.id} host={focusedHost} onClose={() => setNotesOpen(false)} onSaved={reloadLibrary} />}
+      </main>
         {settings.showStatusBar && (
-          <footer className="statusbar">
+          <footer className="statusbar workspace-status">
             <span>
               <i className="pulse connected" /> {connectedCount} connected
             </span>
@@ -977,7 +1034,6 @@ export function App() {
             </button>
           </footer>
         )}
-      </main>
 
       {ai && (
         <AiPanel
@@ -990,6 +1046,8 @@ export function App() {
           onClose={() => setAi(false)}
         />
       )}
+
+      {tunnelOpen && <TunnelDialog key={sftpSession} sessionId={sftpSession} title={focusedTab?.title} onClose={() => setTunnelOpen(false)} />}
 
       {settingsOpen && (
         <SettingsPage
@@ -1085,7 +1143,13 @@ export function App() {
           }}
         />
       )}
-      {palette && <CommandPalette hosts={hosts} folders={folders} shells={shells} workspaces={settings.workspaces} onOpenWorkspace={openWorkspace} onConnect={connect} onOpenShell={openShell} onClose={() => setPalette(false)} />}
+      {palette && <CommandPalette hosts={hosts} folders={folders} shells={shells} workspaces={settings.workspaces} actions={[
+        { key: 'action-new', label: 'New connection', run: () => setEditing({}) },
+        { key: 'action-import', label: 'Import sessions', run: () => setImporting(true) },
+        { key: 'action-tunnels', label: 'SSH tunnels', run: () => setTunnelOpen(true) },
+        { key: 'action-files', label: 'Toggle remote files', run: () => setSftp((v) => !v) },
+        { key: 'action-settings', label: 'Settings', run: () => openSettings(settingsSection) }
+      ]} onOpenWorkspace={openWorkspace} onConnect={connect} onOpenShell={openShell} onClose={() => setPalette(false)} />}
       {confirmState && (
         <ConfirmDialog
           opts={confirmState.opts}

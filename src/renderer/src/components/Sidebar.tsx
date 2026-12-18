@@ -13,6 +13,7 @@ import {
   Play,
   Plus,
   Search,
+  Server,
   Share,
   Star,
   Trash2, StickyNote } from 'lucide-react'
@@ -242,7 +243,7 @@ export function Sidebar(p: Props) {
           <span className="dot" style={{ background: c }} />
         ) : (
           <div className="avatar" style={{ color: c, background: `color-mix(in srgb, ${c} 18%, transparent)` }}>
-            {initials(h.name)}
+            <Server size={15} />
           </div>
         )}
         <div className="card-text">
@@ -346,9 +347,10 @@ export function Sidebar(p: Props) {
 
   return (
     <aside className="sidebar">
+      <div className="sidebar-heading"><h2>Sessions</h2><button className="icon-btn" title="Add saved session" onClick={() => p.onEditHost()}><Plus size={16} /></button></div>
       <div className="search">
         <Search size={14} />
-        <input placeholder="Filter hosts and folders" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && setQ('')} />
+        <input aria-label="Filter sessions" placeholder="Filter sessions…" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && setQ('')} />
       </div>
 
       <div className="sidebar-scroll" ref={scroller}>
@@ -420,11 +422,8 @@ export function Sidebar(p: Props) {
       </div>
 
       <div className="sidebar-footer">
-        <button className="btn ghost" onClick={() => p.onEditHost()}>
-          <Plus size={14} /> New host
-        </button>
-        <button className="btn ghost" onClick={p.onImport}>
-          <Download size={14} /> Import
+        <button className="btn import-sessions" onClick={p.onImport}>
+          <Download size={14} /> Import sessions
         </button>
       </div>
       {menu && <ContextMenu {...menu} onClose={() => setMenu(undefined)} />}
