@@ -1,4 +1,4 @@
-import { AppWindow, CodeXml, FolderOpen, Layers3, Link2, Network, PanelsTopLeft, ShieldCheck, SquareTerminal, ChevronDown, ChevronRight, Columns2, FileText, Megaphone, FolderTree, KeyRound, Moon, PanelLeft, Pencil, Plus, RotateCw, LayoutGrid, StickyNote, Search, Settings as SettingsIcon, Sun, X, Zap } from 'lucide-react'
+import { HelpCircle, AppWindow, CodeXml, FolderOpen, Layers3, Link2, Network, PanelsTopLeft, ShieldCheck, SquareTerminal, ChevronDown, ChevronRight, Columns2, FileText, Megaphone, FolderTree, KeyRound, Moon, PanelLeft, Pencil, Plus, RotateCw, LayoutGrid, StickyNote, Search, Settings as SettingsIcon, Sun, X, Zap } from 'lucide-react'
 import { Fragment, type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { DEFAULT_SERIAL, DEFAULT_SETTINGS, type Credential, type Folder, type Host, type ExportScope, type SessionStatus, type Workspace, type Settings, type ShellProfile, type TrashEntry } from '@shared/types'
 import { CommandPalette } from './components/CommandPalette'
@@ -525,6 +525,11 @@ export function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (confirmState || keyCapture.active) return
+      if (e.key === 'F1' && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+        e.preventDefault()
+        openSettings('help')
+        return
+      }
       const act = actionFor(e, settings.shortcuts, 'app')
       const step = (d: number) => {
         const i = tabs.findIndex((t) => t.id === (focused ?? active))
@@ -636,6 +641,9 @@ export function App() {
         </button>
         <button className={'icon-btn nodrag' + (settingsOpen ? ' on' : '')} title="Settings (Ctrl+,)" onClick={() => (settingsOpen ? setSettingsOpen(undefined) : openSettings(settingsSection))}>
           <SettingsIcon size={17} />
+        </button>
+        <button className="icon-btn nodrag" title="How to (F1)" onClick={() => openSettings('help')}>
+          <HelpCircle size={17} />
         </button>
         <button className="btn primary header-new" onClick={() => setEditing({})}><Plus size={16} /> New connection</button>
         <span className="caption-space" />
@@ -1139,6 +1147,7 @@ export function App() {
         { key: 'action-import', label: 'Import sessions', run: () => setImporting(true) },
         { key: 'action-tunnels', label: 'SSH tunnels', run: () => setTunnelOpen(true) },
         { key: 'action-files', label: 'Toggle remote files', run: () => setSftp((v) => !v) },
+        { key: 'action-help', label: 'How to use KiriXshell', run: () => openSettings('help') },
         { key: 'action-settings', label: 'Settings', run: () => openSettings(settingsSection) }
       ]} onOpenWorkspace={openWorkspace} onConnect={connect} onOpenShell={openShell} onClose={() => setPalette(false)} />}
       {confirmState && (

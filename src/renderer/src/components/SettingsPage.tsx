@@ -1,4 +1,4 @@
-import { Bot, Copy, Lock, Shield, Keyboard, Megaphone, FileText, FolderOpen, FolderTree, Highlighter, Info, KeyRound, Monitor, Palette, Plus, RotateCcw, Search, Server, SquareTerminal, Trash2, X } from 'lucide-react'
+import { BookOpen, Bot, Copy, Lock, Shield, Keyboard, Megaphone, FileText, FolderOpen, FolderTree, Highlighter, Info, KeyRound, Monitor, Palette, Plus, RotateCcw, Search, Server, SquareTerminal, Trash2, X } from 'lucide-react'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { compileRules, highlightText, HIGHLIGHT_SETS, rulesFor, type HighlightColor, type HighlightRule } from '@shared/highlight'
 import type { Credential, Folder, Settings, ShellProfile, TrashEntry, Workspace } from '@shared/types'
@@ -12,10 +12,11 @@ import type { ReportKind } from '@shared/report'
 import { pathText } from '../tree'
 import { errText } from './ui'
 import { BUILTIN_SCHEMES } from '@shared/termSchemes'
+import { HelpGuide } from './HelpGuide'
 import { ExtensionsPanel, ProfilesPanel, SchemesPanel } from './SettingsExtras'
 import { allSchemes } from '../theme'
 
-export type SettingsSection = 'appearance' | 'hosts' | 'terminal' | 'profiles' | 'connections' | 'logging' | 'highlighting' | 'snippets' | 'keyboard' | 'credentials' | 'data' | 'trash' | 'about'
+export type SettingsSection = 'appearance' | 'hosts' | 'terminal' | 'profiles' | 'connections' | 'logging' | 'highlighting' | 'snippets' | 'keyboard' | 'credentials' | 'data' | 'trash' | 'help' | 'about'
 
 const ALL_SECTIONS: { id: SettingsSection; label: string; icon: ReactNode }[] = [
   { id: 'appearance', label: 'Appearance', icon: <Palette size={15} /> },
@@ -30,6 +31,7 @@ const ALL_SECTIONS: { id: SettingsSection; label: string; icon: ReactNode }[] = 
   { id: 'credentials', label: 'Credentials', icon: <KeyRound size={15} /> },
   { id: 'data', label: 'Privacy & data', icon: <Shield size={15} /> },
   { id: 'trash', label: 'Recently deleted', icon: <Trash2 size={15} /> },
+  { id: 'help', label: 'How to', icon: <BookOpen size={15} /> },
   { id: 'about', label: 'About', icon: <Info size={15} /> }
 ]
 
@@ -369,6 +371,7 @@ export function SettingsPage(p: Props) {
             {p.section === 'hosts' && <Workspaces settings={s} onChange={set} />}
             {p.section === 'data' && !needle && <DataPanels settings={s} onChange={set} />}
             {p.section === 'trash' && <Trash version={p.trashVersion} onRestored={p.onRestored} />}
+            {p.section === 'help' && <HelpGuide onReport={p.onReport} />}
             {p.section === 'about' && <About onReport={p.onReport} />}
           </>
         )}
