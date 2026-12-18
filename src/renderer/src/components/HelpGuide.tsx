@@ -28,11 +28,11 @@ const TOPICS: Topic[] = [
     keywords: 'import putty superputty mobaxterm tabby openssh winscp securecrt',
     body: (
       <>
-        <p>Open <b>Import sessions</b> from the host list or the <K>Ctrl+K</K> palette. KiriXshell finds sessions from PuTTY, MobaXterm, Tabby, your OpenSSH config, WinSCP and SecureCRT, and brings in the folders too.</p>
+        <p>Open <b>Import sessions</b> from the host list or the <K>Ctrl+K</K> palette. KiriXshell finds sessions from PuTTY, SuperPuTTY, MobaXterm, Tabby, your OpenSSH config, WinSCP and SecureCRT, and brings in the folders too.</p>
         <ul>
           <li>Pick what to import and it lands in your host list, keeping the folder layout where the other app had one.</li>
           <li>Imported saved passwords are only brought across when the other app stores them in a way KiriXshell can read. Otherwise you are asked on first connect.</li>
-          <li>SuperPuTTY users: export your sessions from SuperPuTTY (or import straight from PuTTY&apos;s saved sessions) and run the import.</li>
+          <li><b>SuperPuTTY:</b> in SuperPuTTY choose File › Export Sessions to save a Sessions.xml, then in KiriXshell choose Import › SuperPuTTY › File… and pick it. Its folders come across as folders. SuperPuTTY does not save passwords, so you are asked on first connect.</li>
         </ul>
       </>
     )
