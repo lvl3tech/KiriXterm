@@ -1,4 +1,4 @@
-import { Bot, Copy, Lock, Shield, Keyboard, Megaphone, FileText, FolderOpen, FolderTree, Highlighter, Info, KeyRound, Monitor, Palette, Plus, RotateCcw, Search, Server, Trash2, X } from 'lucide-react'
+import { Bot, Copy, Lock, Shield, Keyboard, Megaphone, FileText, FolderOpen, FolderTree, Highlighter, Info, KeyRound, Monitor, Palette, Plus, RotateCcw, Search, Server, SquareTerminal, Trash2, X } from 'lucide-react'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { compileRules, highlightText, HIGHLIGHT_SETS, rulesFor, type HighlightColor, type HighlightRule } from '@shared/highlight'
 import type { Credential, Folder, Settings, ShellProfile, TrashEntry, Workspace } from '@shared/types'
@@ -11,13 +11,17 @@ import type { BackupInfo, UpdateInfo } from '@shared/types'
 import type { ReportKind } from '@shared/report'
 import { pathText } from '../tree'
 import { errText } from './ui'
+import { BUILTIN_SCHEMES } from '@shared/termSchemes'
+import { ExtensionsPanel, ProfilesPanel, SchemesPanel } from './SettingsExtras'
+import { allSchemes } from '../theme'
 
-export type SettingsSection = 'appearance' | 'hosts' | 'terminal' | 'connections' | 'logging' | 'highlighting' | 'snippets' | 'keyboard' | 'credentials' | 'data' | 'trash' | 'about'
+export type SettingsSection = 'appearance' | 'hosts' | 'terminal' | 'profiles' | 'connections' | 'logging' | 'highlighting' | 'snippets' | 'keyboard' | 'credentials' | 'data' | 'trash' | 'about'
 
 const ALL_SECTIONS: { id: SettingsSection; label: string; icon: ReactNode }[] = [
   { id: 'appearance', label: 'Appearance', icon: <Palette size={15} /> },
   { id: 'hosts', label: 'Hosts & folders', icon: <FolderTree size={15} /> },
   { id: 'terminal', label: 'Terminal', icon: <Monitor size={15} /> },
+  { id: 'profiles', label: 'Profiles & extensions', icon: <SquareTerminal size={15} /> },
   { id: 'connections', label: 'Connections', icon: <Server size={15} /> },
   { id: 'logging', label: 'Session logs', icon: <FileText size={15} /> },
   { id: 'highlighting', label: 'Highlighting', icon: <Highlighter size={15} /> },
@@ -30,6 +34,7 @@ const ALL_SECTIONS: { id: SettingsSection; label: string; icon: ReactNode }[] = 
 ]
 
 const SECTIONS = ALL_SECTIONS
+const BUILTIN_IDS = new Set(BUILTIN_SCHEMES.map((x) => x.id))
 
 export const ACCENTS = ['#7c5cff', '#0a84ff', '#30b0c7', '#30d158', '#ff9f0a', '#ff375f', '#bf5af2', '#8e8e93']
 
@@ -178,12 +183,27 @@ export function SettingsPage(p: Props) {
     { section: 'terminal', label: 'Cursor', control: seg('cursorStyle', [['bar', 'Bar'], ['block', 'Block'], ['underline', 'Underline']]) },
     { section: 'terminal', label: 'Blinking cursor', control: toggle('cursorBlink') },
     { section: 'terminal', label: 'Scrollback', hint: 'Lines kept per tab.', keywords: 'history buffer', control: num('scrollback', 1000, 200000, 1000, 'lines') },
+    { section: 'terminal', label: 'GPU rendering', hint: 'Draws the terminal with WebGL for smooth scrolling and fast output. Auto uses it when this PC supports it and switches back by itself if the graphics driver drops it.', keywords: 'gpu webgl hardware acceleration fast render', control: seg('gpuRendering', [['auto', 'Auto'], ['on', 'On'], ['off', 'Off']]) },
+    { section: 'terminal', label: 'Font weight', keywords: 'bold thin', control: num('fontWeight', 100, 900, 100) },
+    { section: 'terminal', label: 'Letter spacing', control: num('letterSpacing', -2, 10, 0.5, 'px') },
+    { section: 'terminal', label: 'Background opacity', hint: 'Lower values let the window background show through.', keywords: 'transparent translucent', control: (
+        <span className="num">
+          <input type="range" min={30} max={100} value={Math.round(s.terminalOpacity * 100)} onChange={(e) => set({ terminalOpacity: Number(e.target.value) / 100 })} />
+          <span className="muted">{Math.round(s.terminalOpacity * 100)}%</span>
+        </span>
+      ) },
+    { section: 'terminal', label: 'Padding', hint: 'Space between the window edge and the text.', control: num('terminalPadding', 0, 32, 2, 'px') },
+    { section: 'terminal', label: 'Keep text readable', hint: 'Raises the contrast of text that is too close to its background color. 1 is off, 4.5 is the usual readable minimum.', keywords: 'contrast accessibility', control: num('minimumContrast', 1, 21, 0.5) },
+    { section: 'terminal', label: 'Bold text uses bright colors', control: toggle('boldIsBright') },
+    { section: 'terminal', label: 'Smooth scrolling', control: toggle('smoothScroll') },
+    { section: 'terminal', label: 'Scroll speed', control: num('scrollSensitivity', 0.25, 5, 0.25, '×') },
+    { section: 'terminal', label: 'Word separators', hint: 'Characters that end a word when you double-click.', keywords: 'select', control: text('wordSeparator', ' ()[]{}\'"') },
     { section: 'terminal', label: 'Copy on select', keywords: 'clipboard', control: toggle('copyOnSelect') },
     { section: 'terminal', label: 'Right-click pastes', hint: 'Like PuTTY and MobaXterm. With a selection, right-click copies it instead.', keywords: 'clipboard mouse', control: toggle('rightClickPaste') },
     { section: 'terminal', label: 'Warn before pasting several lines', hint: 'Each line would run as a command.', keywords: 'clipboard paste multi-line', control: toggle('multilinePasteWarning') },
     { section: 'terminal', label: 'Bell', keywords: 'sound beep', control: seg('bell', [['none', 'Off'], ['flash', 'Flash'], ['sound', 'Sound']]) },
     {
-      section: 'terminal',
+      section: 'profiles',
       label: 'Default local shell',
       hint: 'Used by the + button and Ctrl+Shift+T.',
       keywords: 'powershell cmd wsl bash',
@@ -340,6 +360,9 @@ export function SettingsPage(p: Props) {
             {shown.length > 0 && <div className="set-group">{renderRows(shown)}</div>}
             {p.section === 'highlighting' && <CustomHighlights settings={s} onChange={set} />}
             {p.section === 'snippets' && <SnippetsEditor settings={s} folders={p.folders} focus={p.focusSnippet} onChange={set} />}
+            {p.section === 'terminal' && <SchemesPanel settings={s} onChange={set} packSchemes={allSchemes([]).filter((x) => !BUILTIN_IDS.has(x.id))} />}
+            {p.section === 'profiles' && <ProfilesPanel settings={s} shells={p.shells} onChange={set} />}
+            {p.section === 'profiles' && <ExtensionsPanel />}
             {p.section === 'keyboard' && <ShortcutEditor settings={s} onChange={set} />}
             {p.section === 'credentials' && <Credentials credentials={p.credentials} onChanged={p.onCredentialsChanged} onDelete={p.onDeleteCredential} />}
             {p.section === 'connections' && <KnownHosts />}

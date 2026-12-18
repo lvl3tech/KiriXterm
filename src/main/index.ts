@@ -13,6 +13,7 @@ import { forgetHostKey, listKnownHosts } from './knownHosts'
 import { parseProxyJump } from './library'
 import { basename as baseName } from 'node:path'
 import { detectShells } from './shells'
+import { loadPacks } from './extensions'
 import { chooseUserDataDir } from './dataDir'
 import { store } from './store'
 import { folderPath } from './library'
@@ -22,6 +23,17 @@ import { desktop } from './desktop'
 import { lock } from './lock'
 import { autoBackup, backupNow, listBackups, readBackup, restoreBackup } from './backup'
 import { checkForUpdate, type UpdateInfo } from './updates'
+
+const extensionsDir = () => join(store.dataDir(), 'extensions')
+let shellCache: { at: number; list: ReturnType<typeof detectShells> } | undefined
+/** Shells found on this PC (cached briefly: listing WSL distros takes a moment), then packs', then the user's own. */
+function allShells() {
+  if (!shellCache || Date.now() - shellCache.at > 30000) shellCache = { at: Date.now(), list: detectShells() }
+  const ext = loadPacks(extensionsDir()).flatMap((p) => p.profiles)
+  const mine = store.getSettings().customProfiles.map((p) => ({ ...p, origin: 'custom' as const }))
+  const ids = new Set<string>()
+  return [...shellCache.list, ...ext, ...mine].filter((p) => (ids.has(p.id) ? false : (ids.add(p.id), true)))
+}
 
 let win: BrowserWindow | undefined
 let lastUpdate: UpdateInfo | undefined
@@ -371,7 +383,9 @@ function registerIpc() {
     }
   })
   ipcMain.handle('session:openLocal', (e, profileId: string, cols: number, rows: number) => {
-    const p = detectShells().find((s) => s.id === profileId) ?? detectShells()[0]
+    const all = allShells()
+    const p = all.find((s) => s.id === profileId) ?? all[0]
+    if (p.url) throw new Error('This profile opens in the browser.')
     return openLocal(e.sender, p, cols, rows)
   })
   ipcMain.on('session:write', (_e, id: string, d: string) => sessionOps.write(id, d))
@@ -492,7 +506,9 @@ function registerIpcRest() {
     return files.length
   })
 
-  ipcMain.handle('shells:list', () => detectShells())
+  ipcMain.handle('shells:list', () => allShells())
+  ipcMain.handle('extensions:list', () => ({ dir: extensionsDir(), packs: loadPacks(extensionsDir()) }))
+  ipcMain.handle('extensions:open', () => shell.openPath(extensionsDir()))
   ipcMain.handle('settings:get', () => store.getSettings())
   ipcMain.handle('settings:set', async (e, s: Partial<Settings>) => {
     lock.guard()

@@ -2,6 +2,7 @@ import type { ReportKind, SystemInfo } from './report'
 import type { Snippet } from './snippets'
 import { ARUBA_SNIPPETS } from './arubaSnippets'
 import type { HighlightRule } from './highlight'
+import type { TermScheme } from './termSchemes'
 
 /** Offered after a login that used a typed password. */
 export interface SaveOffer {
@@ -209,6 +210,14 @@ export interface ShellProfile {
   name: string
   command: string
   args: string[]
+  /** Folder to start in. */
+  cwd?: string
+  /** Extra environment variables. */
+  env?: Record<string, string>
+  /** Where it came from: found on this PC, added in Settings, or from an extension pack. */
+  origin?: 'detected' | 'custom' | 'extension'
+  /** Opens this address in the browser instead of starting a shell (Azure Cloud Shell). */
+  url?: string
 }
 
 export interface RemoteEntry {
@@ -298,6 +307,28 @@ export interface Settings {
   cursorStyle: 'block' | 'bar' | 'underline'
   cursorBlink: boolean
   scrollback: number
+  /** Draw the terminal on the GPU (WebGL). Auto uses it when this PC supports it and falls back to normal drawing if not. */
+  gpuRendering: 'auto' | 'on' | 'off'
+  /** Color scheme id (see termSchemes) for a dark window, and for a light one. */
+  termScheme: string
+  termSchemeLight: string
+  /** Schemes imported from Windows Terminal. */
+  customSchemes: TermScheme[]
+  /** 0.3 to 1: how solid the terminal's background is. */
+  terminalOpacity: number
+  /** Space around the text, in px. */
+  terminalPadding: number
+  fontWeight: number
+  letterSpacing: number
+  /** WCAG contrast ratio to enforce between text and background (1 turns it off). */
+  minimumContrast: number
+  boldIsBright: boolean
+  scrollSensitivity: number
+  smoothScroll: boolean
+  /** Characters that end a word on double-click. */
+  wordSeparator: string
+  /** Shell profiles added in Settings, next to the ones found on this PC. */
+  customProfiles: ShellProfile[]
   copyOnSelect: boolean
   rightClickPaste: boolean
   multilinePasteWarning: boolean
@@ -401,7 +432,21 @@ export const DEFAULT_SETTINGS: Settings = {
   showButtonBar: true,
   shortcuts: {},
   proxy: '',
-  autoReconnect: true
+  autoReconnect: true,
+  gpuRendering: 'auto',
+  termScheme: 'graphite',
+  termSchemeLight: 'graphite',
+  customSchemes: [],
+  terminalOpacity: 1,
+  terminalPadding: 8,
+  fontWeight: 400,
+  letterSpacing: 0,
+  minimumContrast: 1,
+  boldIsBright: false,
+  scrollSensitivity: 1,
+  smoothScroll: false,
+  wordSeparator: ' ()[]{}\'"',
+  customProfiles: []
 }
 
 /** The API the preload script exposes on window.kiri. */
@@ -499,6 +544,11 @@ export interface KiriApi {
     pathForFile(file: File): string
   }
   shells: { list(): Promise<ShellProfile[]> }
+  extensions: {
+    list(): Promise<{ dir: string; packs: { file: string; name: string; schemes: TermScheme[]; profiles: ShellProfile[]; error?: string }[] }>
+    /** Opens the extensions folder in Explorer. */
+    open(): Promise<string>
+  }
   settings: { get(): Promise<Settings>; set(s: Partial<Settings>): Promise<Settings> }
   app: {
     saveTranscript(title: string, text: string): Promise<void>

@@ -83,6 +83,7 @@ const api: KiriApi = {
     pathForFile: (f) => webUtils.getPathForFile(f)
   },
   shells: { list: () => ipcRenderer.invoke('shells:list') },
+  extensions: { list: () => ipcRenderer.invoke('extensions:list'), open: () => ipcRenderer.invoke('extensions:open') },
   settings: {
     get: () => ipcRenderer.invoke('settings:get'),
     set: (s) => ipcRenderer.invoke('settings:set', s)

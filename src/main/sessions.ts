@@ -1,6 +1,6 @@
 import type { WebContents } from 'electron'
 import { randomUUID } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, posix } from 'node:path'
 import { Client, type ClientChannel, type ConnectConfig, type SFTPWrapper } from 'ssh2'
@@ -99,8 +99,8 @@ export async function openLocal(wc: WebContents, profile: ShellProfile, cols: nu
     name: 'xterm-256color',
     cols,
     rows,
-    cwd: homedir(),
-    env: { ...process.env, ...extraEnv, TERM: 'xterm-256color', COLORTERM: 'truecolor' } as Record<string, string>,
+    cwd: profile.cwd && existsSync(profile.cwd) ? profile.cwd : homedir(),
+    env: { ...process.env, ...profile.env, ...extraEnv, TERM: 'xterm-256color', COLORTERM: 'truecolor' } as Record<string, string>,
     useConpty: true
   })
   proc.onData(emit.data)

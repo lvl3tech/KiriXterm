@@ -1,15 +1,22 @@
 import type { ITheme } from '@xterm/xterm'
+import { BUILTIN_SCHEMES, pickScheme, toXtermTheme, type TermScheme } from '@shared/termSchemes'
+import type { Settings } from '@shared/types'
 
-export const darkTerm: ITheme = {
-  background: '#00000000',
-  foreground: '#e3e7f6',
-  cursor: '#c8b7ff',
-  cursorAccent: '#171b2d',
-  selectionBackground: '#5b4c86',
-  black: '#1c1c1e', red: '#ff453a', green: '#3ddc84', yellow: '#ffcc66',
-  blue: '#6aa8ff', magenta: '#bf5af2', cyan: '#64d2ff', white: '#e5e5ea',
-  brightBlack: '#636366', brightRed: '#ff6961', brightGreen: '#4ae168', brightYellow: '#ffe14d',
-  brightBlue: '#409cff', brightMagenta: '#da8fff', brightCyan: '#8de4ff', brightWhite: '#ffffff'
+/** Schemes from extension packs, loaded at start. */
+let packSchemes: TermScheme[] = []
+export const setPackSchemes = (list: TermScheme[]) => {
+  packSchemes = list
+}
+export const allSchemes = (custom: TermScheme[]) => [...BUILTIN_SCHEMES, ...packSchemes, ...custom]
+
+/** The scheme for the current window brightness: the dark one in a dark window, the light one in a light window. */
+export function schemeFor(settings: Pick<Settings, 'termScheme' | 'termSchemeLight' | 'customSchemes'>, dark: boolean): TermScheme {
+  return pickScheme(allSchemes(settings.customSchemes), dark ? settings.termScheme : settings.termSchemeLight, dark)
 }
 
-export const lightTerm: ITheme = darkTerm
+export const xtermTheme = (scheme: TermScheme): ITheme => toXtermTheme(scheme)
+
+/** The pane behind the text: the scheme's background at the chosen opacity. */
+export function paneBackground(scheme: TermScheme, opacity: number): string {
+  return opacity >= 1 ? scheme.background : `color-mix(in srgb, ${scheme.background} ${Math.round(opacity * 100)}%, transparent)`
+}

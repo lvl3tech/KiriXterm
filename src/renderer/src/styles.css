@@ -657,3 +657,7 @@ button:not(:disabled) { cursor: pointer; }
 .snippet-picker-name small { color: var(--muted); font-size: 10.5px; }
 .sftp-empty.idle { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; flex: 1; }
 .sftp-empty.idle strong { color: var(--text); font-weight: 600; }
+.scheme-swatch { display: inline-flex; align-items: center; gap: 3px; padding: 4px 8px; border-radius: 7px; border: 1px solid var(--line); font-family: var(--mono); font-size: 12px; }
+.scheme-swatch i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+.profile-edit { display: flex; flex-direction: column; gap: 6px; padding: 10px; margin-bottom: 8px; border: 1px solid var(--line); border-radius: 10px; }
+.profile-edit textarea { width: 100%; font-family: var(--mono); font-size: 12px; }
