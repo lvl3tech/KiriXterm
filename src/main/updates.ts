@@ -13,7 +13,7 @@ const RELEASES = 'https://api.github.com/repos/lvl3tech/KiriXterm/releases?per_p
 export async function checkForUpdate(current: string, channel: 'stable' | 'beta'): Promise<UpdateInfo> {
   const base: UpdateInfo = { checked: Date.now(), current }
   try {
-    const res = await net.fetch(RELEASES, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'KiriXterm' } })
+    const res = await net.fetch(RELEASES, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'KiriXshell' } })
     if (!res.ok) return { ...base, error: `GitHub answered ${res.status}.` }
     const list = (await res.json()) as { tag_name: string; html_url: string; prerelease: boolean; draft: boolean; body?: string }[]
     const newest = list

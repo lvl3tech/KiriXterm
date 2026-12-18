@@ -1,13 +1,8 @@
 import type { ReportKind, SystemInfo } from './report'
-import type { AgentStatus, AiProvider, ChatMessage } from './ai'
 import type { Snippet } from './snippets'
+import { ARUBA_SNIPPETS } from './arubaSnippets'
 import type { HighlightRule } from './highlight'
-
-export interface ModelCheck {
-  ok: boolean
-  models: string[]
-  error?: string
-}
+import type { TermScheme } from './termSchemes'
 
 /** Offered after a login that used a typed password. */
 export interface SaveOffer {
@@ -18,6 +13,12 @@ export interface SaveOffer {
 }
 
 export type Protocol = 'ssh' | 'telnet' | 'local' | 'serial' | 'rdp' | 'sftp'
+
+export interface LocalTunnel {
+  localPort: number
+  targetHost: string
+  targetPort: number
+}
 
 export type AuthMethod = 'password' | 'key' | 'agent' | 'interactive'
 
@@ -37,6 +38,8 @@ export interface Host {
   port?: number
   username?: string
   auth?: AuthMethod
+  /** Optional SHA256 fingerprint supplied by the server administrator. */
+  hostKeyFingerprint?: string
   /** Path to a private key file on disk. */
   keyPath?: string
   /** Set when a password is kept in the encrypted vault. Never holds the password itself. */
@@ -71,9 +74,9 @@ export interface Host {
   tags?: string[]
   /** Which app this was imported from, if any. */
   source?: ImportSource
-  /** Import only: the shared credential named in a KiriXterm export. Not kept on stored hosts. */
+  /** Import only: the shared credential named in a KiriXshell export. Not kept on stored hosts. */
   credentialName?: string
-  /** Import only: the enable-password credential named in a KiriXterm export. */
+  /** Import only: the enable-password credential named in a KiriXshell export. */
   enableCredentialName?: string
 }
 
@@ -167,7 +170,7 @@ export interface Credential {
   hasSecret?: boolean
 }
 
-export type TrashKind = 'host' | 'folder' | 'credential' | 'aiProvider'
+export type TrashKind = 'host' | 'folder' | 'credential'
 
 /** An entry in Recently deleted. Kept 30 days, then removed for good. */
 export interface TrashEntry {
@@ -185,7 +188,7 @@ export interface FolderStats {
   folders: number
 }
 
-export type ImportSource = 'putty' | 'mobaxterm' | 'tabby' | 'openssh' | 'winscp' | 'securecrt' | 'termius' | 'kirixterm'
+export type ImportSource = 'putty' | 'mobaxterm' | 'tabby' | 'openssh' | 'winscp' | 'securecrt' | 'termius' | 'kirixterm' | 'kirixshell'
 
 /** What to export: one host, a folder with everything under it, or every host. */
 export type ExportScope = { kind: 'all' } | { kind: 'folder'; id: string } | { kind: 'host'; id: string }
@@ -196,9 +199,9 @@ export interface ImportResult {
   source: ImportSource
   hosts: Omit<Host, 'id'>[]
   skipped: { name: string; reason: string }[]
-  /** KiriXterm files: the file holds passwords behind a passphrase. */
+  /** KiriXshell files: the file holds passwords behind a passphrase. */
   hasSecrets?: boolean
-  /** KiriXterm files: the passphrase was given and the passwords will be imported. */
+  /** KiriXshell files: the passphrase was given and the passwords will be imported. */
   unlocked?: boolean
 }
 
@@ -207,6 +210,14 @@ export interface ShellProfile {
   name: string
   command: string
   args: string[]
+  /** Folder to start in. */
+  cwd?: string
+  /** Extra environment variables. */
+  env?: Record<string, string>
+  /** Where it came from: found on this PC, added in Settings, or from an extension pack. */
+  origin?: 'detected' | 'custom' | 'extension'
+  /** Opens this address in the browser instead of starting a shell (Azure Cloud Shell). */
+  url?: string
 }
 
 export interface RemoteEntry {
@@ -251,16 +262,6 @@ export interface UpdateInfo {
   error?: string
 }
 
-/** A command an AI agent proposed through MCP. It is only inserted if the user clicks Insert. */
-export interface McpSuggestion {
-  id: string
-  sessionId: string
-  command: string
-  reason?: string
-  agent: string
-  host?: string
-}
-
 export interface Settings {
   // Appearance
   theme: 'system' | 'light' | 'dark'
@@ -269,7 +270,6 @@ export interface Settings {
   uiFontSize: number
   density: 'comfortable' | 'compact'
   sidebarWidth: number
-  aiWidth: number
   sftpHeight: number
   /** Left pane's share of a split view, 0.15 to 0.85. */
   splitRatio: number
@@ -288,9 +288,9 @@ export interface Settings {
   /** Saved sets of tabs to open together. */
   workspaces: Workspace[]
   // Privacy and data
-  /** Lock KiriXterm (Windows Hello to unlock) after this many idle minutes. 0 turns it off. */
+  /** Lock KiriXshell (Windows Hello to unlock) after this many idle minutes. 0 turns it off. */
   idleLockMinutes: number
-  /** Lock KiriXterm when Windows locks (Win+L). */
+  /** Lock KiriXshell when Windows locks (Win+L). */
   lockWithWindows: boolean
   /** Copy the data file to the backups folder once a day. */
   autoBackup: boolean
@@ -298,8 +298,6 @@ export interface Settings {
   backupKeep: number
   /** Which releases to tell you about. */
   updateChannel: 'stable' | 'beta' | 'off'
-  /** Let AI agents (Claude Code, Codex…) see tabs and suggest commands through a local MCP server. */
-  mcpServer: boolean
   // Hosts
   hostSort: 'name' | 'recent' | 'manual'
   // Terminal
@@ -309,6 +307,28 @@ export interface Settings {
   cursorStyle: 'block' | 'bar' | 'underline'
   cursorBlink: boolean
   scrollback: number
+  /** Draw the terminal on the GPU (WebGL). Auto uses it when this PC supports it and falls back to normal drawing if not. */
+  gpuRendering: 'auto' | 'on' | 'off'
+  /** Color scheme id (see termSchemes) for a dark window, and for a light one. */
+  termScheme: string
+  termSchemeLight: string
+  /** Schemes imported from Windows Terminal. */
+  customSchemes: TermScheme[]
+  /** 0.3 to 1: how solid the terminal's background is. */
+  terminalOpacity: number
+  /** Space around the text, in px. */
+  terminalPadding: number
+  fontWeight: number
+  letterSpacing: number
+  /** WCAG contrast ratio to enforce between text and background (1 turns it off). */
+  minimumContrast: number
+  boldIsBright: boolean
+  scrollSensitivity: number
+  smoothScroll: boolean
+  /** Characters that end a word on double-click. */
+  wordSeparator: string
+  /** Shell profiles added in Settings, next to the ones found on this PC. */
+  customProfiles: ShellProfile[]
   copyOnSelect: boolean
   rightClickPaste: boolean
   multilinePasteWarning: boolean
@@ -327,7 +347,7 @@ export interface Settings {
   autoLogin: boolean
   // Logging
   logAuto: boolean
-  /** Empty means Documents\\KiriXterm\\Logs. */
+  /** Empty means Documents\\KiriXshell\\Logs. */
   logDir: string
   /** File name with {host}, {address}, {folder}, {date}, {time}, {protocol}. Slashes make subfolders. */
   logFileName: string
@@ -347,21 +367,14 @@ export interface Settings {
   shortcuts: Record<string, string>
   proxy: string
   autoReconnect: boolean
-  // AI
-  aiContextLines: number
-  /** Agent tabs shown in the AI panel, in order. */
-  agentTabs: string[]
-  /** Agents the user added by command. */
-  customAgents: { id: string; name: string; command: string }[]
 }
 
 export const DEFAULT_SETTINGS: Settings = {
-  theme: 'system',
-  accent: '#7c5cff',
+  theme: 'light',
+  accent: '#6246d8',
   uiFontSize: 13,
   density: 'comfortable',
-  sidebarWidth: 272,
-  aiWidth: 360,
+  sidebarWidth: 231,
   sftpHeight: 240,
   splitRatio: 0.5,
   showStatusBar: true,
@@ -375,8 +388,7 @@ export const DEFAULT_SETTINGS: Settings = {
   lockWithWindows: false,
   autoBackup: true,
   backupKeep: 10,
-  updateChannel: 'stable',
-  mcpServer: false,
+  updateChannel: 'off',
   vibrancy: 'none',
   hostSort: 'name',
   fontFamily: '"Cascadia Code", "JetBrains Mono", Consolas, monospace',
@@ -414,15 +426,27 @@ export const DEFAULT_SETTINGS: Settings = {
     { id: 'sn-aruba-nopage', name: 'No paging (Aruba)', text: 'no page', button: true, enter: true },
     { id: 'sn-cisco-nopage', name: 'No paging (Cisco)', text: 'terminal length 0', button: true, enter: true },
     { id: 'sn-int-brief', name: 'Interfaces', text: 'show interface brief', button: true, enter: true },
-    { id: 'sn-vlan-port', name: 'VLAN on a port', text: 'show vlan port {{port:1/1/1}} detail', button: false, enter: true }
+    { id: 'sn-vlan-port', name: 'VLAN on a port', text: 'show vlan port {{port:1/1/1}} detail', button: false, enter: true },
+    ...ARUBA_SNIPPETS
   ],
   showButtonBar: true,
   shortcuts: {},
   proxy: '',
   autoReconnect: true,
-  aiContextLines: 60,
-  agentTabs: ['claude', 'codex'],
-  customAgents: []
+  gpuRendering: 'auto',
+  termScheme: 'graphite',
+  termSchemeLight: 'graphite',
+  customSchemes: [],
+  terminalOpacity: 1,
+  terminalPadding: 8,
+  fontWeight: 400,
+  letterSpacing: 0,
+  minimumContrast: 1,
+  boldIsBright: false,
+  scrollSensitivity: 1,
+  smoothScroll: false,
+  wordSeparator: ' ()[]{}\'"',
+  customProfiles: []
 }
 
 /** The API the preload script exposes on window.kiri. */
@@ -466,7 +490,7 @@ export interface KiriApi {
     detect(): Promise<{ source: ImportSource; label: string; available: boolean; path?: string }[]>
     run(source: ImportSource, filePath?: string, passphrase?: string): Promise<ImportResult>
     pickFile(): Promise<string | undefined>
-    /** indexes: positions in the last run's hosts, so saved passwords in a KiriXterm file follow their host. */
+    /** indexes: positions in the last run's hosts, so saved passwords in a KiriXshell file follow their host. */
     commit(hosts: Omit<Host, 'id'>[], indexes?: number[]): Promise<number>
   }
   export: {
@@ -504,6 +528,11 @@ export interface KiriApi {
     /** Types text into a session, paced by the host's paste delays. */
     sendText(sessionId: string, text: string): Promise<void>
   }
+  tunnels: {
+    list(sessionId: string): Promise<LocalTunnel[]>
+    open(sessionId: string, spec: LocalTunnel): Promise<LocalTunnel>
+    close(sessionId: string, localPort: number): Promise<void>
+  }
   sftp: {
     list(sessionId: string, dir: string): Promise<{ path: string; entries: RemoteEntry[] }>
     mkdir(sessionId: string, path: string): Promise<void>
@@ -515,31 +544,14 @@ export interface KiriApi {
     pathForFile(file: File): string
   }
   shells: { list(): Promise<ShellProfile[]> }
-  ai: {
-    providers(): Promise<AiProvider[]>
-    saveProvider(p: AiProvider, apiKey?: string): Promise<AiProvider>
-    removeProvider(id: string): Promise<TrashEntry | undefined>
-    /** Tests a key and URL by listing models. With an id and no key, uses the saved key. */
-    models(p: AiProvider, apiKey?: string): Promise<ModelCheck>
-    detectLocal(): Promise<{ preset: string; baseUrl: string; models: string[] }[]>
-    envKeys(): Promise<{ env: string; preset: string }[]>
-    /** Adds the preset's provider using the key from an environment variable. */
-    importEnvKey(env: string): Promise<AiProvider | undefined>
-    chat(providerId: string, messages: ChatMessage[]): Promise<string>
-    cancel(requestId: string): void
-    onChunk(cb: (requestId: string, text: string) => void): () => void
-    /** Reasoning text from a thinking model, which arrives before the answer. */
-    onThinking(cb: (requestId: string, text: string) => void): () => void
-    onDone(cb: (requestId: string) => void): () => void
-    onError(cb: (requestId: string, message: string, link?: { label: string; url: string }) => void): () => void
-    /** Starts a CLI agent (claude, codex, a custom one...) in a terminal session; returns a session id. */
-    openAgent(agentId: string, cols: number, rows: number): Promise<string>
-    agentStatus(agentId: string): Promise<AgentStatus>
-    /** Runs the agent's npm install in a terminal session the user watches; returns a session id. */
-    installAgent(agentId: string, cols: number, rows: number): Promise<string>
+  extensions: {
+    list(): Promise<{ dir: string; packs: { file: string; name: string; schemes: TermScheme[]; profiles: ShellProfile[]; error?: string }[] }>
+    /** Opens the extensions folder in Explorer. */
+    open(): Promise<string>
   }
   settings: { get(): Promise<Settings>; set(s: Partial<Settings>): Promise<Settings> }
   app: {
+    saveTranscript(title: string, text: string): Promise<void>
     openExternal(url: string): void
     version(): Promise<string>
     /** App, Windows and Electron versions for a bug report. Nothing about the user or their hosts. */
@@ -573,11 +585,6 @@ export interface KiriApi {
     last(): Promise<UpdateInfo | undefined>
     onAvailable(cb: (u: UpdateInfo) => void): () => void
   }
-  mcp: {
-    status(): Promise<{ running: boolean; url: string }>
-    setupCommand(client: 'claude' | 'codex'): Promise<string>
-    onSuggest(cb: (s: McpSuggestion) => void): () => void
-  }
   window: {
     minimize(): void
     maximize(): void
@@ -595,7 +602,7 @@ export interface KiriApi {
   }
 }
 
-export type TabKind = 'host' | 'local' | 'agent' | 'install'
+export type TabKind = 'host' | 'local'
 
 /** A live tab on its way between windows. */
 export interface Handoff {

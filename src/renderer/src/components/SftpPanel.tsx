@@ -1,4 +1,4 @@
-import { ArrowUp, Download, File, Folder, FolderPlus, Loader2, RefreshCw, Upload, X } from 'lucide-react'
+import { ArrowUp, Download, File, Folder, FolderPlus, FolderOpen, Loader2, RefreshCw, Upload, X } from 'lucide-react'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import type { RemoteEntry } from '@shared/types'
 
@@ -13,21 +13,28 @@ export function SftpPanel({
   title,
   onClose,
   height,
-  resizer
+  resizer,
+  requestFolderName,
+  idleReason
 }: {
   sessionId?: string
   title: string
   onClose: () => void
   height?: number
   resizer?: ReactNode
+  requestFolderName?: () => Promise<string | undefined>
+  /** Why there is nothing to browse yet, shown in place of the file list. */
+  idleReason?: string
 }) {
   const [path, setPath] = useState('')
+  const [pathInput, setPathInput] = useState('')
   const [entries, setEntries] = useState<RemoteEntry[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string>()
   const [note, setNote] = useState<string>()
   const [drag, setDrag] = useState(false)
   const s = window.kiri.sftp
+  const canTransfer = !!sessionId && !!path && !loading && !note
 
   const load = useCallback(
     async (dir: string) => {
@@ -37,6 +44,7 @@ export function SftpPanel({
       try {
         const r = await s.list(sessionId, dir)
         setPath(r.path)
+        setPathInput(r.path)
         setEntries(r.entries)
       } catch (e) {
         setError(clean(e))
@@ -48,6 +56,7 @@ export function SftpPanel({
   )
   useEffect(() => {
     setPath('')
+    setPathInput('')
     setEntries([])
     load('')
   }, [load])
@@ -78,45 +87,67 @@ export function SftpPanel({
       onDrop={(e) => {
         e.preventDefault()
         setDrag(false)
-        if (!sessionId) return
+        if (!canTransfer || !sessionId) return
         const files = [...e.dataTransfer.files].map((f) => s.pathForFile(f)).filter(Boolean)
         if (files.length) run(`Uploading ${files.length} file(s)…`, () => s.upload(sessionId, path, files))
       }}
     >
       <div className="sftp-bar">
-        <span className="sftp-title">SFTP · {title}</span>
-        <button className="icon-btn" title="Up one folder" onClick={up} disabled={!sessionId}>
-          <ArrowUp size={14} />
-        </button>
-        <input
-          className="sftp-path"
-          value={path}
-          onChange={(e) => setPath(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && load(path)}
-          spellCheck={false}
-        />
-        <button className="icon-btn" title="Refresh" onClick={() => load(path)}>
+        <div className="sftp-heading">
+          <span className="sftp-heading-glyph"><FolderOpen size={17} /></span>
+          <div><h2>Remote Files</h2><p>{sessionId ? `SFTP · ${title}` : 'Browse and transfer files over SSH'}</p></div>
+        </div>
+        {sessionId && (
+          <>
+        <button className="icon-btn" title="Refresh files" disabled={!sessionId} onClick={() => load(path)}>
           {loading ? <Loader2 size={14} className="spin" /> : <RefreshCw size={14} />}
         </button>
         <button
           className="icon-btn"
           title="New folder"
-          onClick={() => {
-            const name = prompt('New folder name')
-            if (name && sessionId) run('Creating folder…', () => s.mkdir(sessionId, join(name)))
+          disabled={!requestFolderName || !canTransfer}
+          onClick={async () => {
+            const name = await requestFolderName?.()
+            if (!name || !sessionId) return
+            if (name === '.' || name === '..' || /[\/\\]/.test(name)) {
+              setError('Enter a single folder name.')
+              return
+            }
+            void run('Creating folder…', () => s.mkdir(sessionId, join(name)))
           }}
         >
           <FolderPlus size={14} />
         </button>
-        <button className="btn small" disabled={!sessionId} onClick={() => sessionId && run('Uploading…', () => s.upload(sessionId, path))}>
+        <button className="btn small" disabled={!canTransfer} onClick={() => sessionId && run('Uploading…', () => s.upload(sessionId, path))}>
           <Upload size={13} /> Upload
         </button>
+          </>
+        )}
         <button className="icon-btn" title="Close file browser" onClick={onClose}>
           <X size={14} />
         </button>
       </div>
+      {sessionId && (
+        <>
+      <div className="sftp-location">
+        <button className="icon-btn" title="Up one folder" onClick={up} disabled={!path || loading}>
+          <ArrowUp size={14} />
+        </button>
+        <input
+          className="sftp-path"
+          aria-label="Remote directory"
+          disabled={!sessionId}
+          value={pathInput}
+          onChange={(e) => setPathInput(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && load(pathInput)}
+          spellCheck={false}
+        />
+      </div>
+      <div className="sftp-columns" aria-hidden="true"><span>Name</span><span>Size</span><span>Modified</span><span /></div>
+        </>
+      )}
       {!sessionId ? (
-        <div className="sftp-empty">Focus an SSH tab to browse its files.</div>
+        <div className="sftp-empty idle"><FolderOpen size={22} /><strong>No files to show</strong><span>{idleReason ?? 'Open an SSH connection to browse its files.'}</span></div>
       ) : (
         <div className="sftp-list">
           {error && <div className="error">{error}</div>}

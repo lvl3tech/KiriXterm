@@ -36,7 +36,7 @@ export function ReportDialog({ kind: first, onClose }: { kind: ReportKind; onClo
         <input autoFocus placeholder="Short title" value={title} onChange={(e) => setTitle(e.target.value)} />
         <textarea
           rows={7}
-          placeholder={kind === 'bug' ? 'What happened, and what did you expect?' : 'What would you like KiriXterm to do?'}
+          placeholder={kind === 'bug' ? 'What happened, and what did you expect?' : 'What would you like KiriXshell to do?'}
           value={text}
           onChange={(e) => setText(e.target.value)}
         />

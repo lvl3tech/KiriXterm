@@ -1,34 +1,40 @@
-import { Bot, Copy, Lock, Shield, Keyboard, Megaphone, FileText, FolderOpen, FolderTree, Highlighter, Info, KeyRound, Monitor, Palette, Plus, RotateCcw, Search, Server, Trash2, X } from 'lucide-react'
+import { Bot, Copy, Lock, Shield, Keyboard, Megaphone, FileText, FolderOpen, FolderTree, Highlighter, Info, KeyRound, Monitor, Palette, Plus, RotateCcw, Search, Server, SquareTerminal, Trash2, X } from 'lucide-react'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { CLI_AGENTS, type AiProvider } from '@shared/ai'
 import { compileRules, highlightText, HIGHLIGHT_SETS, rulesFor, type HighlightColor, type HighlightRule } from '@shared/highlight'
 import type { Credential, Folder, Settings, ShellProfile, TrashEntry, Workspace } from '@shared/types'
-import { askedVars, type Snippet } from '@shared/snippets'
+import { askedVars, type Snippet, type SnippetPlatform } from '@shared/snippets'
+import { SNIPPET_PLATFORM_LABELS } from '@shared/arubaSnippets'
+import { SnippetPlatformFilter } from './SnippetPlatformFilter'
 import { comboOf, conflicts, keyCapture, keyFor, SHORTCUTS } from '@shared/shortcuts'
 import { parseSettingsJson } from '@shared/settingsJson'
 import type { BackupInfo, UpdateInfo } from '@shared/types'
 import type { ReportKind } from '@shared/report'
 import { pathText } from '../tree'
-import { AiProviders } from './AiProviders'
 import { errText } from './ui'
+import { BUILTIN_SCHEMES } from '@shared/termSchemes'
+import { ExtensionsPanel, ProfilesPanel, SchemesPanel } from './SettingsExtras'
+import { allSchemes } from '../theme'
 
-export type SettingsSection = 'appearance' | 'hosts' | 'terminal' | 'connections' | 'logging' | 'highlighting' | 'snippets' | 'keyboard' | 'credentials' | 'ai' | 'data' | 'trash' | 'about'
+export type SettingsSection = 'appearance' | 'hosts' | 'terminal' | 'profiles' | 'connections' | 'logging' | 'highlighting' | 'snippets' | 'keyboard' | 'credentials' | 'data' | 'trash' | 'about'
 
-const SECTIONS: { id: SettingsSection; label: string; icon: ReactNode }[] = [
+const ALL_SECTIONS: { id: SettingsSection; label: string; icon: ReactNode }[] = [
   { id: 'appearance', label: 'Appearance', icon: <Palette size={15} /> },
   { id: 'hosts', label: 'Hosts & folders', icon: <FolderTree size={15} /> },
   { id: 'terminal', label: 'Terminal', icon: <Monitor size={15} /> },
+  { id: 'profiles', label: 'Profiles & extensions', icon: <SquareTerminal size={15} /> },
   { id: 'connections', label: 'Connections', icon: <Server size={15} /> },
   { id: 'logging', label: 'Session logs', icon: <FileText size={15} /> },
   { id: 'highlighting', label: 'Highlighting', icon: <Highlighter size={15} /> },
   { id: 'snippets', label: 'Snippets & sending', icon: <Megaphone size={15} /> },
   { id: 'keyboard', label: 'Keyboard shortcuts', icon: <Keyboard size={15} /> },
   { id: 'credentials', label: 'Credentials', icon: <KeyRound size={15} /> },
-  { id: 'ai', label: 'AI & Integrations', icon: <Bot size={15} /> },
   { id: 'data', label: 'Privacy & data', icon: <Shield size={15} /> },
   { id: 'trash', label: 'Recently deleted', icon: <Trash2 size={15} /> },
   { id: 'about', label: 'About', icon: <Info size={15} /> }
 ]
+
+const SECTIONS = ALL_SECTIONS
+const BUILTIN_IDS = new Set(BUILTIN_SCHEMES.map((x) => x.id))
 
 export const ACCENTS = ['#7c5cff', '#0a84ff', '#30b0c7', '#30d158', '#ff9f0a', '#ff375f', '#bf5af2', '#8e8e93']
 
@@ -37,7 +43,6 @@ interface Props {
   settings: Settings
   shells: ShellProfile[]
   credentials: Credential[]
-  providers: AiProvider[]
   section: SettingsSection
   onSection: (s: SettingsSection) => void
   onChange: (patch: Partial<Settings>) => void
@@ -45,9 +50,7 @@ interface Props {
   /** Snippet to open for editing ('new' adds one). */
   focusSnippet?: string
   onCredentialsChanged: () => void
-  onProvidersChanged: () => void
   onDeleteCredential: (c: Credential) => void
-  onRemoveProvider: (p: AiProvider) => void
   /** Bumped by the app when something was deleted or restored elsewhere. */
   trashVersion: number
   onRestored: () => void
@@ -130,16 +133,16 @@ export function SettingsPage(p: Props) {
       )
     },
     { section: 'appearance', label: 'Show status bar', control: toggle('showStatusBar') },
-    { section: 'appearance', label: 'Window background', hint: 'Translucent Windows 11 materials. Takes effect after restarting KiriXterm.', keywords: 'mica acrylic transparency vibrancy', control: seg('vibrancy', [['none', 'Solid'], ['mica', 'Mica'], ['acrylic', 'Acrylic']]) },
+    { section: 'appearance', label: 'Window background', hint: 'Translucent Windows 11 materials. Takes effect after restarting KiriXshell.', keywords: 'mica acrylic transparency vibrancy', control: seg('vibrancy', [['none', 'Solid'], ['mica', 'Mica'], ['acrylic', 'Acrylic']]) },
 
     // Hosts
     // Window
-    { section: 'appearance', label: 'Show an icon in the notification area', hint: 'The tray icon opens KiriXterm and lists your recent hosts.', keywords: 'tray system notification taskbar', control: toggle('trayIcon') },
-    { section: 'appearance', label: 'Closing the window keeps KiriXterm running', hint: 'The window hides to the notification area and connections stay up. Quit from the tray icon’s menu.', keywords: 'tray minimize background close', control: toggle('closeToTray') },
+    { section: 'appearance', label: 'Show an icon in the notification area', hint: 'The tray icon opens KiriXshell and lists your recent hosts.', keywords: 'tray system notification taskbar', control: toggle('trayIcon') },
+    { section: 'appearance', label: 'Closing the window keeps KiriXshell running', hint: 'The window hides to the notification area and connections stay up. Quit from the tray icon’s menu.', keywords: 'tray minimize background close', control: toggle('closeToTray') },
     {
       section: 'appearance',
       label: 'Show or hide from any app',
-      hint: 'A system-wide key that brings KiriXterm forward, or hides it when it is already in front.',
+      hint: 'A system-wide key that brings KiriXshell forward, or hides it when it is already in front.',
       keywords: 'hotkey global quake shortcut',
       control: (
         <span className="ws-row">
@@ -153,7 +156,7 @@ export function SettingsPage(p: Props) {
     {
       section: 'appearance',
       label: 'Drop down from the top of the screen',
-      hint: 'Like a Quake console: the show/hide key slides KiriXterm across the top of the screen the mouse is on, above other windows. Turning this on sets the key to Ctrl+` if none is set.',
+      hint: 'Like a Quake console: the show/hide key slides KiriXshell across the top of the screen the mouse is on, above other windows. Turning this on sets the key to Ctrl+` if none is set.',
       keywords: 'quake dropdown guake hotkey',
       control: (
         <label className="switch">
@@ -180,12 +183,27 @@ export function SettingsPage(p: Props) {
     { section: 'terminal', label: 'Cursor', control: seg('cursorStyle', [['bar', 'Bar'], ['block', 'Block'], ['underline', 'Underline']]) },
     { section: 'terminal', label: 'Blinking cursor', control: toggle('cursorBlink') },
     { section: 'terminal', label: 'Scrollback', hint: 'Lines kept per tab.', keywords: 'history buffer', control: num('scrollback', 1000, 200000, 1000, 'lines') },
+    { section: 'terminal', label: 'GPU rendering', hint: 'Draws the terminal with WebGL for smooth scrolling and fast output. Auto uses it when this PC supports it and switches back by itself if the graphics driver drops it.', keywords: 'gpu webgl hardware acceleration fast render', control: seg('gpuRendering', [['auto', 'Auto'], ['on', 'On'], ['off', 'Off']]) },
+    { section: 'terminal', label: 'Font weight', keywords: 'bold thin', control: num('fontWeight', 100, 900, 100) },
+    { section: 'terminal', label: 'Letter spacing', control: num('letterSpacing', -2, 10, 0.5, 'px') },
+    { section: 'terminal', label: 'Background opacity', hint: 'Lower values let the window background show through.', keywords: 'transparent translucent', control: (
+        <span className="num">
+          <input type="range" min={30} max={100} value={Math.round(s.terminalOpacity * 100)} onChange={(e) => set({ terminalOpacity: Number(e.target.value) / 100 })} />
+          <span className="muted">{Math.round(s.terminalOpacity * 100)}%</span>
+        </span>
+      ) },
+    { section: 'terminal', label: 'Padding', hint: 'Space between the window edge and the text.', control: num('terminalPadding', 0, 32, 2, 'px') },
+    { section: 'terminal', label: 'Keep text readable', hint: 'Raises the contrast of text that is too close to its background color. 1 is off, 4.5 is the usual readable minimum.', keywords: 'contrast accessibility', control: num('minimumContrast', 1, 21, 0.5) },
+    { section: 'terminal', label: 'Bold text uses bright colors', control: toggle('boldIsBright') },
+    { section: 'terminal', label: 'Smooth scrolling', control: toggle('smoothScroll') },
+    { section: 'terminal', label: 'Scroll speed', control: num('scrollSensitivity', 0.25, 5, 0.25, '×') },
+    { section: 'terminal', label: 'Word separators', hint: 'Characters that end a word when you double-click.', keywords: 'select', control: text('wordSeparator', ' ()[]{}\'"') },
     { section: 'terminal', label: 'Copy on select', keywords: 'clipboard', control: toggle('copyOnSelect') },
     { section: 'terminal', label: 'Right-click pastes', hint: 'Like PuTTY and MobaXterm. With a selection, right-click copies it instead.', keywords: 'clipboard mouse', control: toggle('rightClickPaste') },
     { section: 'terminal', label: 'Warn before pasting several lines', hint: 'Each line would run as a command.', keywords: 'clipboard paste multi-line', control: toggle('multilinePasteWarning') },
     { section: 'terminal', label: 'Bell', keywords: 'sound beep', control: seg('bell', [['none', 'Off'], ['flash', 'Flash'], ['sound', 'Sound']]) },
     {
-      section: 'terminal',
+      section: 'profiles',
       label: 'Default local shell',
       hint: 'Used by the + button and Ctrl+Shift+T.',
       keywords: 'powershell cmd wsl bash',
@@ -220,11 +238,11 @@ export function SettingsPage(p: Props) {
     {
       section: 'logging',
       label: 'Log folder',
-      hint: 'Empty uses Documents\\KiriXterm\\Logs. %USERPROFILE% and other variables work. Hosts and folders can have their own.',
+      hint: 'Empty uses Documents\\KiriXshell\\Logs. %USERPROFILE% and other variables work. Hosts and folders can have their own.',
       keywords: 'path directory',
       control: (
         <span className="num">
-          {text('logDir', 'Documents\\KiriXterm\\Logs')}
+          {text('logDir', 'Documents\\KiriXshell\\Logs')}
           <button className="btn" title="Open the log folder" onClick={() => window.kiri.session.showLog()}>
             <FolderOpen size={13} />
           </button>
@@ -266,28 +284,19 @@ export function SettingsPage(p: Props) {
     {
       section: 'data',
       label: 'Lock after I’m away',
-      hint: 'Covers every KiriXterm window when your PC has been idle this long. Unlock with Windows Hello (face, fingerprint or PIN). Connections stay up. Restarting KiriXterm also unlocks it, but closes every connection.',
+      hint: 'Covers every KiriXshell window when your PC has been idle this long. Unlock with Windows Hello (face, fingerprint or PIN). Connections stay up. Restarting KiriXshell also unlocks it, but closes every connection.',
       keywords: 'idle lock windows hello security privacy timeout',
       control: seg('idleLockMinutes', [[0, 'Off'], [5, '5 min'], [15, '15 min'], [30, '30 min'], [60, '1 hour']])
     },
     { section: 'data', label: 'Lock when Windows locks', hint: 'When you press Win+L or Windows locks itself.', keywords: 'win+l security', control: toggle('lockWithWindows') },
     { section: 'data', label: 'Back up every day', hint: 'A copy of your hosts, folders and settings in the backups folder. Saved passwords stay encrypted for your Windows account.', keywords: 'backup restore', control: toggle('autoBackup') },
     { section: 'data', label: 'Daily backups to keep', keywords: 'backup', control: num('backupKeep', 1, 60, 1, 'backups') },
-    { section: 'data', label: 'Tell me about new versions', hint: 'Checks GitHub once a day. Nothing is downloaded or installed by itself.', keywords: 'update release beta channel', control: seg('updateChannel', [['stable', 'Stable'], ['beta', 'Stable and beta'], ['off', 'Never']]) },
-    {
-      section: 'data',
-      label: 'Let AI agents use KiriXterm (MCP)',
-      hint: 'Claude Code and Codex in the AI panel can list your tabs and hosts, read a tab’s recent output, and suggest commands. A suggestion only appears as a card: you choose Insert, and you press Enter. Only this PC can connect, with a key that changes every time KiriXterm starts.',
-      keywords: 'mcp model context protocol claude code codex agent',
-      control: toggle('mcpServer')
-    },
-
-    // AI
-    { section: 'ai', label: 'Terminal lines sent as context', hint: 'When “Include terminal output” is ticked in the AI chat. A selection is sent instead when there is one.', keywords: 'privacy context', control: num('aiContextLines', 10, 500, 10, 'lines') }
+    { section: 'data', label: 'Tell me about new versions', hint: 'Checks GitHub once a day. Nothing is downloaded or installed by itself.', keywords: 'update release beta channel', control: seg('updateChannel', [['stable', 'Stable'], ['beta', 'Stable and beta'], ['off', 'Never']]) }
   ]
 
   const needle = q.trim().toLowerCase()
-  const shown = needle ? rows.filter((r) => (r.label + ' ' + (r.hint ?? '') + ' ' + (r.keywords ?? '')).toLowerCase().includes(needle)) : rows.filter((r) => r.section === p.section)
+  const availableRows = rows
+  const shown = needle ? availableRows.filter((r) => (r.label + ' ' + (r.hint ?? '') + ' ' + (r.keywords ?? '')).toLowerCase().includes(needle)) : availableRows.filter((r) => r.section === p.section)
   const sectionMatches = needle ? SECTIONS.filter((x) => x.label.toLowerCase().includes(needle)) : []
 
   const renderRows = (list: Row[]) =>
@@ -351,10 +360,11 @@ export function SettingsPage(p: Props) {
             {shown.length > 0 && <div className="set-group">{renderRows(shown)}</div>}
             {p.section === 'highlighting' && <CustomHighlights settings={s} onChange={set} />}
             {p.section === 'snippets' && <SnippetsEditor settings={s} folders={p.folders} focus={p.focusSnippet} onChange={set} />}
+            {p.section === 'terminal' && <SchemesPanel settings={s} onChange={set} packSchemes={allSchemes([]).filter((x) => !BUILTIN_IDS.has(x.id))} />}
+            {p.section === 'profiles' && <ProfilesPanel settings={s} shells={p.shells} onChange={set} />}
+            {p.section === 'profiles' && <ExtensionsPanel />}
             {p.section === 'keyboard' && <ShortcutEditor settings={s} onChange={set} />}
             {p.section === 'credentials' && <Credentials credentials={p.credentials} onChanged={p.onCredentialsChanged} onDelete={p.onDeleteCredential} />}
-            {p.section === 'ai' && <AgentTabs settings={s} onChange={set} />}
-            {p.section === 'ai' && <AiProviders providers={p.providers} onChange={p.onProvidersChanged} onRemove={p.onRemoveProvider} />}
             {p.section === 'connections' && <KnownHosts />}
             {p.section === 'hosts' && <Workspaces settings={s} onChange={set} />}
             {p.section === 'data' && !needle && <DataPanels settings={s} onChange={set} />}
@@ -492,7 +502,7 @@ export function CredentialEditor({ cred, onClose, onSaved }: { cred: Credential;
   )
 }
 
-const KIND_LABEL: Record<TrashEntry['kind'], string> = { host: 'Host', folder: 'Folder', credential: 'Credential', aiProvider: 'AI provider' }
+const KIND_LABEL: Record<TrashEntry['kind'], string> = { host: 'Host', folder: 'Folder', credential: 'Credential' }
 
 function Workspaces({ settings, onChange }: { settings: Settings; onChange: (p: Partial<Settings>) => void }) {
   const [renaming, setRenaming] = useState<string>()
@@ -564,7 +574,6 @@ function DataPanels({ settings, onChange }: { settings: Settings; onChange: (p: 
   return (
     <>
       <LockPanel />
-      {settings.mcpServer && <McpPanel />}
       <Backups />
       <Updates channel={settings.updateChannel} />
       <RawSettings settings={settings} onChange={onChange} />
@@ -587,51 +596,6 @@ function LockPanel() {
         <button className="btn small" disabled={!hello?.ok} onClick={() => window.kiri.lock.now()} title="Ctrl+Shift+L">
           <Lock size={13} /> Lock now
         </button>
-      </div>
-    </div>
-  )
-}
-
-function McpPanel() {
-  const [st, setSt] = useState<{ running: boolean; url: string }>()
-  const [copied, setCopied] = useState<string>()
-  useEffect(() => {
-    const t = setTimeout(() => window.kiri.mcp.status().then(setSt), 300)
-    return () => clearTimeout(t)
-  }, [])
-  const copy = async (c: 'claude' | 'codex') => {
-    try {
-      await navigator.clipboard.writeText(await window.kiri.mcp.setupCommand(c))
-      setCopied(c)
-    } catch (e) {
-      setCopied('Error: ' + errText(e))
-    }
-  }
-  return (
-    <div className="set-group">
-      <div className="set-group-title">MCP server</div>
-      <div className="set-row">
-        <div className="set-label">
-          <span>{st?.running ? 'Running' : 'Starting…'}</span>
-          <span className="hint">
-            {st?.running ? `${st.url} · agents opened from the AI panel are connected automatically.` : ''} Tools: list_tabs, read_terminal, list_hosts, suggest_command.
-          </span>
-        </div>
-      </div>
-      <div className="set-row">
-        <div className="set-label">
-          <span>Use it from an agent you started yourself</span>
-          <span className="hint">Copies a setup command with this session’s key. Run it in that agent’s terminal. The key stops working when KiriXterm restarts.</span>
-          {copied && <span className="hint">{copied.startsWith('Error') ? copied : 'Copied.'}</span>}
-        </div>
-        <span className="ws-row">
-          <button className="btn small" disabled={!st?.running} onClick={() => copy('claude')}>
-            <Copy size={13} /> Claude Code
-          </button>
-          <button className="btn small" disabled={!st?.running} onClick={() => copy('codex')}>
-            <Copy size={13} /> Codex
-          </button>
-        </span>
       </div>
     </div>
   )
@@ -917,7 +881,7 @@ function Trash({ version, onRestored }: { version: number; onRestored: () => voi
 
   return (
     <>
-      <p className="hint para">Deleted hosts, folders, credentials and AI providers stay here for 30 days. Restoring puts them back where they were, with their saved passwords.</p>
+      <p className="hint para">Deleted items stay here for 30 days. Restoring puts them back where they were, with their saved passwords.</p>
       <div className="set-group">
         {items.map((t) => (
           <div key={t.id} className="set-row">
@@ -996,8 +960,8 @@ function About({ onReport }: { onReport: (k: ReportKind) => void }) {
     <div className="set-group">
       <div className="set-row">
         <div className="set-label">
-          <span>KiriXterm {v}</span>
-          <span className="hint">Your hosts and settings are saved in %APPDATA%\KiriXterm\kirixterm.json. Passwords and API keys inside it are encrypted with Windows DPAPI.</span>
+          <span>KiriXshell {v}</span>
+          <span className="hint">Your hosts and settings are saved in your Windows user profile (AppData). Saved passwords inside it are encrypted with Windows DPAPI.</span>
         </div>
       </div>
       <div className="set-row">
@@ -1012,72 +976,12 @@ function About({ onReport }: { onReport: (k: ReportKind) => void }) {
           Request a feature
         </button>
       </div>
-      <div className="set-row">
-        <div className="set-label">
-          <span>Privacy</span>
-          <span className="hint">KiriXterm sends nothing anywhere on its own. The AI chat only contacts the provider you pick, and only when you send a message.</span>
-        </div>
-      </div>
+
     </div>
   )
 }
 
 /** Which command-line agents get a tab in the AI panel, including the user's own. */
-function AgentTabs({ settings, onChange }: { settings: Settings; onChange: (p: Partial<Settings>) => void }) {
-  const [name, setName] = useState('')
-  const [command, setCommand] = useState('')
-  const on = new Set(settings.agentTabs)
-  const toggle = (id: string, v: boolean) => onChange({ agentTabs: v ? [...settings.agentTabs, id] : settings.agentTabs.filter((x) => x !== id) })
-  const all = [...CLI_AGENTS, ...settings.customAgents]
-  return (
-    <div className="set-group">
-      <div className="set-group-title">Agent tabs in the AI panel</div>
-      {all.map((a) => {
-        const custom = !CLI_AGENTS.includes(a as (typeof CLI_AGENTS)[number])
-        return (
-          <div key={a.id} className="set-row">
-            <div className="set-label">
-              <span>{a.name}</span>
-              <span className="hint">
-                {custom ? `Runs: ${a.command}` : `${(a as (typeof CLI_AGENTS)[number]).blurb ?? ''} If it isn't installed, the tab offers to install it.`}
-              </span>
-            </div>
-            {custom && (
-              <button
-                className="icon-btn"
-                title="Remove"
-                onClick={() => onChange({ customAgents: settings.customAgents.filter((x) => x.id !== a.id), agentTabs: settings.agentTabs.filter((x) => x !== a.id) })}
-              >
-                <Trash2 size={14} />
-              </button>
-            )}
-            <label className="switch">
-              <input type="checkbox" checked={on.has(a.id)} onChange={(e) => toggle(a.id, e.target.checked)} />
-              <span />
-            </label>
-          </div>
-        )
-      })}
-      <form
-        className="set-row"
-        onSubmit={(e) => {
-          e.preventDefault()
-          if (!name.trim() || !command.trim()) return
-          const id = 'custom-' + Date.now().toString(36)
-          onChange({ customAgents: [...settings.customAgents, { id, name: name.trim(), command: command.trim() }], agentTabs: [...settings.agentTabs, id] })
-          setName('')
-          setCommand('')
-        }}
-      >
-        <input placeholder="Name, e.g. Aider" value={name} onChange={(e) => setName(e.target.value)} />
-        <input className="grow" placeholder="Command, e.g. aider --model sonnet" value={command} onChange={(e) => setCommand(e.target.value)} />
-        <button className="btn small" disabled={!name.trim() || !command.trim()}>
-          <Plus size={13} /> Add agent
-        </button>
-      </form>
-    </div>
-  )
-}
 
 const COLORS: { id: HighlightColor; label: string; css: string }[] = [
   { id: 'red', label: 'Red', css: '#ff453a' },
@@ -1180,12 +1084,14 @@ function CustomHighlights({ settings: s, onChange }: { settings: Settings; onCha
 
 function SnippetsEditor({ settings: s, folders, focus, onChange }: { settings: Settings; folders: Folder[]; focus?: string; onChange: (p: Partial<Settings>) => void }) {
   const list = s.snippets
+  const [platform, setPlatform] = useState<SnippetPlatform | ''>('')
+  const shownSnippets = list.map((snippet, index) => ({ snippet, index })).filter(({ snippet }) => !platform || snippet.platform === platform)
   const [open, setOpen] = useState<string | undefined>(focus?.startsWith('new') ? undefined : focus)
   const byId = useMemo(() => new Map(folders.map((f) => [f.id, f])), [folders])
   const sortedFolders = useMemo(() => folders.map((f) => ({ id: f.id, path: pathText(byId, f.id) })).sort((a, b) => a.path.localeCompare(b.path)), [folders, byId])
   const put = (id: string, patch: Partial<Snippet>) => onChange({ snippets: list.map((x) => (x.id === id ? { ...x, ...patch } : x)) })
   const add = () => {
-    const sn: Snippet = { id: 'sn-' + Math.random().toString(36).slice(2, 10), name: 'New snippet', text: '', button: true, enter: true }
+    const sn: Snippet = { id: 'sn-' + Math.random().toString(36).slice(2, 10), name: 'New snippet', text: '', platform: platform || undefined, button: true, enter: true }
     onChange({ snippets: [...list, sn] })
     setOpen(sn.id)
   }
@@ -1208,17 +1114,21 @@ function SnippetsEditor({ settings: s, folders, focus, onChange }: { settings: S
         Run one with Ctrl+Shift+S, a button, or the Send to many bar. Write variables as {'{{name}}'} or {'{{name:default}}'}: you’re asked for them before sending.
         {' {{host}} {{address}} {{user}} {{folder}} {{date}} {{time}}'} are filled in for each tab.
       </p>
-      {list.map((sn, i) => (
+      <div className="snippet-filters">
+        <SnippetPlatformFilter value={platform} onChange={setPlatform} />
+      </div>
+      {shownSnippets.map(({ snippet: sn, index: i }) => (
         <div key={sn.id} className={'snippet-item' + (open === sn.id ? ' open' : '')}>
           <div className="snippet-head" onClick={() => setOpen(open === sn.id ? undefined : sn.id)}>
             <span className="snippet-name">{sn.name || 'Untitled'}</span>
             <span className="muted mono snippet-first">{sn.text.split('\n')[0]}</span>
+            {sn.platform && <span className="tag">{SNIPPET_PLATFORM_LABELS[sn.platform]}</span>}
             {sn.button && <span className="tag">{sn.folderId ? pathText(byId, sn.folderId) || 'Folder' : 'Button'}</span>}
             <span className="spacer" />
-            <button className="icon-btn" title="Move up" onClick={(e) => (e.stopPropagation(), move(i, -1))}>
+            <button className="icon-btn" title="Move up" disabled={!!platform} onClick={(e) => (e.stopPropagation(), move(i, -1))}>
               ↑
             </button>
-            <button className="icon-btn" title="Move down" onClick={(e) => (e.stopPropagation(), move(i, 1))}>
+            <button className="icon-btn" title="Move down" disabled={!!platform} onClick={(e) => (e.stopPropagation(), move(i, 1))}>
               ↓
             </button>
             <button className="icon-btn" title="Delete" onClick={(e) => (e.stopPropagation(), onChange({ snippets: list.filter((x) => x.id !== sn.id) }))}>
@@ -1307,7 +1217,7 @@ function ShortcutEditor({ settings: s, onChange }: { settings: Settings; onChang
             <div className="set-label">
               <span>{a.label}</span>
               <span className="hint">
-                {a.scope === 'terminal' ? 'In a terminal. ' : a.scope === 'global' ? 'Works from any app, even when KiriXterm is hidden. ' : ''}
+                {a.scope === 'terminal' ? 'In a terminal. ' : a.scope === 'global' ? 'Works from any app, even when KiriXshell is hidden. ' : ''}
                 {clash.has(a.id) && <span className="danger-text">Same keys as another shortcut. </span>}
               </span>
             </div>

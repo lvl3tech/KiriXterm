@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process'
 import type { Settings } from '@shared/types'
 
 /**
- * App lock: after a set idle time, or when Windows locks, every KiriXterm window is covered and
+ * App lock: after a set idle time, or when Windows locks, every KiriXshell window is covered and
  * secrets stay sealed until Windows Hello (face, fingerprint or PIN) confirms it's you.
  * Sessions stay connected underneath.
  */
@@ -21,7 +21,7 @@ $null = [Windows.Security.Credentials.UI.UserConsentVerifier, Windows.Security.C
 `
 const PS_CHECK = PS_PRELUDE + `Await ([Windows.Security.Credentials.UI.UserConsentVerifier]::CheckAvailabilityAsync()) ([Windows.Security.Credentials.UI.UserConsentVerifierAvailability])`
 const PS_VERIFY =
-  PS_PRELUDE + `Await ([Windows.Security.Credentials.UI.UserConsentVerifier]::RequestVerificationAsync('Unlock KiriXterm')) ([Windows.Security.Credentials.UI.UserConsentVerificationResult])`
+  PS_PRELUDE + `Await ([Windows.Security.Credentials.UI.UserConsentVerifier]::RequestVerificationAsync('Unlock KiriXshell')) ([Windows.Security.Credentials.UI.UserConsentVerificationResult])`
 
 function powershell(script: string, timeoutMs: number): Promise<string> {
   return new Promise((resolve, reject) =>
@@ -106,7 +106,7 @@ export const lock = {
 
   /** Throws while locked, for handlers that reveal or use secrets. */
   guard() {
-    if (locked) throw new Error('KiriXterm is locked. Unlock it with Windows Hello first.')
+    if (locked) throw new Error('KiriXshell is locked. Unlock it with Windows Hello first.')
   }
 }
 

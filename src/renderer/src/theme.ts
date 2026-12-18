@@ -1,25 +1,22 @@
 import type { ITheme } from '@xterm/xterm'
+import { BUILTIN_SCHEMES, pickScheme, toXtermTheme, type TermScheme } from '@shared/termSchemes'
+import type { Settings } from '@shared/types'
 
-export const darkTerm: ITheme = {
-  background: '#00000000',
-  foreground: '#d8d8e0',
-  cursor: '#7c5cff',
-  cursorAccent: '#0f0f12',
-  selectionBackground: '#7c5cff55',
-  black: '#1c1c1e', red: '#ff453a', green: '#3ddc84', yellow: '#ffcc66',
-  blue: '#6aa8ff', magenta: '#bf5af2', cyan: '#64d2ff', white: '#e5e5ea',
-  brightBlack: '#636366', brightRed: '#ff6961', brightGreen: '#4ae168', brightYellow: '#ffe14d',
-  brightBlue: '#409cff', brightMagenta: '#da8fff', brightCyan: '#8de4ff', brightWhite: '#ffffff'
+/** Schemes from extension packs, loaded at start. */
+let packSchemes: TermScheme[] = []
+export const setPackSchemes = (list: TermScheme[]) => {
+  packSchemes = list
+}
+export const allSchemes = (custom: TermScheme[]) => [...BUILTIN_SCHEMES, ...packSchemes, ...custom]
+
+/** The scheme for the current window brightness: the dark one in a dark window, the light one in a light window. */
+export function schemeFor(settings: Pick<Settings, 'termScheme' | 'termSchemeLight' | 'customSchemes'>, dark: boolean): TermScheme {
+  return pickScheme(allSchemes(settings.customSchemes), dark ? settings.termScheme : settings.termSchemeLight, dark)
 }
 
-export const lightTerm: ITheme = {
-  background: '#00000000',
-  foreground: '#1c1c1e',
-  cursor: '#6a48ff',
-  cursorAccent: '#ffffff',
-  selectionBackground: '#6a48ff33',
-  black: '#1c1c1e', red: '#d70015', green: '#248a3d', yellow: '#a05a00',
-  blue: '#0040dd', magenta: '#ad44ab', cyan: '#0071a4', white: '#8e8e93',
-  brightBlack: '#636366', brightRed: '#ff3b30', brightGreen: '#34c759', brightYellow: '#b25000',
-  brightBlue: '#007aff', brightMagenta: '#af52de', brightCyan: '#32ade6', brightWhite: '#3a3a3c'
+export const xtermTheme = (scheme: TermScheme): ITheme => toXtermTheme(scheme)
+
+/** The pane behind the text: the scheme's background at the chosen opacity. */
+export function paneBackground(scheme: TermScheme, opacity: number): string {
+  return opacity >= 1 ? scheme.background : `color-mix(in srgb, ${scheme.background} ${Math.round(opacity * 100)}%, transparent)`
 }

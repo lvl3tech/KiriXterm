@@ -10,7 +10,8 @@ import { TERMINAL_OPTION_KEYS, type HostOptions, type SaveOffer, type SessionSta
 import { handedOff, mirror, terminals } from '../terminals'
 import { toKeystrokes } from '@shared/snippets'
 import { actionFor, keyCapture } from '@shared/shortcuts'
-import { darkTerm, lightTerm } from '../theme'
+import { paneBackground, schemeFor, xtermTheme } from '../theme'
+import { WebglAddon } from '@xterm/addon-webgl'
 import { errText } from './ui'
 
 export interface TabSpec {
@@ -71,6 +72,29 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
   const [hostLook, setHostLook] = useState<Partial<HostOptions>>()
   const sidRef = useRef<string>(undefined)
   const look: Settings = { ...settings, ...hostLook }
+  const scheme = schemeFor(look, dark)
+  const webgl = useRef<WebglAddon>(undefined)
+  /** Turns GPU drawing on or off. If the GPU or driver lets go of the context, drawing falls back to the normal renderer. */
+  const applyGpu = (t: Terminal, mode: Settings['gpuRendering']) => {
+    if (mode === 'off') {
+      webgl.current?.dispose()
+      webgl.current = undefined
+      return
+    }
+    if (webgl.current) return
+    try {
+      const a = new WebglAddon()
+      a.onContextLoss(() => {
+        a.dispose()
+        if (webgl.current === a) webgl.current = undefined
+      })
+      t.loadAddon(a)
+      webgl.current = a
+    } catch (e) {
+      console.warn('GPU rendering unavailable:', e)
+      webgl.current = undefined // no WebGL here: keep the normal renderer
+    }
+  }
   // Event handlers set up once read the latest settings through this ref.
   const settingsRef = useRef(look)
   settingsRef.current = look
@@ -104,7 +128,14 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
       cursorBlink: settings.cursorBlink,
       lineHeight: settings.lineHeight,
       scrollback: settings.scrollback,
-      theme: dark ? darkTerm : lightTerm
+      fontWeight: look.fontWeight as never,
+      letterSpacing: look.letterSpacing,
+      minimumContrastRatio: look.minimumContrast,
+      drawBoldTextInBrightColors: look.boldIsBright,
+      scrollSensitivity: look.scrollSensitivity,
+      smoothScrollDuration: look.smoothScroll ? 125 : 0,
+      wordSeparator: look.wordSeparator,
+      theme: xtermTheme(scheme)
     })
     const fit = new FitAddon()
     term.loadAddon(fit)
@@ -119,6 +150,7 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
     )
     writeOut.current = (d: string) => (highlighter.current ? highlighter.current.push(d) : term.write(d))
     term.open(el.current!)
+    applyGpu(term, look.gpuRendering)
     fit.fit()
     termRef.current = term
     fitRef.current = fit
@@ -315,11 +347,7 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
         })
       : tab.kind === 'host'
         ? h.session.open(tab.target, cols, rows)
-        : tab.kind === 'agent'
-          ? h.ai.openAgent(tab.target, cols, rows)
-          : tab.kind === 'install'
-            ? h.ai.installAgent(tab.target, cols, rows)
-            : h.session.openLocal(tab.target, cols, rows)
+        : h.session.openLocal(tab.target, cols, rows)
     /** Where this session is being logged, if it is. */
     let logging: string | undefined
     const connect = (p: Promise<string>) => {
@@ -427,7 +455,15 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
   useEffect(() => {
     const t = termRef.current
     if (!t) return
-    t.options.theme = dark ? darkTerm : lightTerm
+    t.options.theme = xtermTheme(scheme)
+    t.options.fontWeight = look.fontWeight as never
+    t.options.letterSpacing = look.letterSpacing
+    t.options.minimumContrastRatio = look.minimumContrast
+    t.options.drawBoldTextInBrightColors = look.boldIsBright
+    t.options.scrollSensitivity = look.scrollSensitivity
+    t.options.smoothScrollDuration = look.smoothScroll ? 125 : 0
+    t.options.wordSeparator = look.wordSeparator
+    applyGpu(t, look.gpuRendering)
     t.options.fontFamily = look.fontFamily
     t.options.fontSize = look.fontSize
     t.options.cursorStyle = look.cursorStyle
@@ -479,7 +515,7 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
   return (
     <div
       className={'terminal-wrap' + (slot !== undefined ? ' in-split' : '') + (focused ? ' focused' : '')}
-      style={{ display: active ? 'flex' : 'none', gridColumn: slot }}
+      style={{ display: active ? 'flex' : 'none', gridColumn: slot, background: paneBackground(scheme, look.terminalOpacity), padding: look.terminalPadding }}
       onMouseDown={() => onFocus?.(tab.id)}
     >
       {header}

@@ -1,4 +1,5 @@
-import { LockScreen, McpSuggestions } from './components/Guard'
+import { setPackSchemes } from './theme'
+import { LockScreen } from './components/Guard'
 import { FolderOpen, Moon, PanelTopClose, Sun } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { DEFAULT_SETTINGS, type SessionStatus, type Settings } from '@shared/types'
@@ -23,10 +24,12 @@ export function DetachedApp({ token }: { token: string }) {
   const dragBase = useRef<number>(undefined)
 
   useEffect(() => {
-    k.settings.get().then((s) => {
-      setSettings(s)
-      setSftpHeight(s.sftpHeight)
-    })
+    k.extensions.list().then((r) => setPackSchemes(r.packs.flatMap((p) => p.schemes)), () => undefined).then(() =>
+      k.settings.get().then((s) => {
+        setSettings(s)
+        setSftpHeight(s.sftpHeight)
+      })
+    )
     k.window.handoffInfo(token).then((info) => {
       if (!info) setMissing(true)
       else setTab({ ...info, id: 'detached', handoff: token })
@@ -42,7 +45,7 @@ export function DetachedApp({ token }: { token: string }) {
     st.setProperty('--ui-size', `${settings.uiFontSize}px`)
   }, [settings.accent, settings.uiFontSize])
   useEffect(() => {
-    if (tab) document.title = `${tab.title} · KiriXterm`
+    if (tab) document.title = `${tab.title} · KiriXshell`
   }, [tab])
 
   const moveBack = async () => {
@@ -74,7 +77,7 @@ export function DetachedApp({ token }: { token: string }) {
     <div className="detached" style={{ fontSize: settings.uiFontSize }}>
       <header className="titlebar">
         <span className={'status ' + status} />
-        <span className="detached-title">{tab?.title ?? 'KiriXterm'}</span>
+        <span className="detached-title">{tab?.title ?? 'KiriXshell'}</span>
         <span className="drag-fill" />
         {error && <span className="detached-error">{error}</span>}
         {tab?.kind === 'host' && (
@@ -129,7 +132,6 @@ export function DetachedApp({ token }: { token: string }) {
           />
         )}
       </main>
-      <McpSuggestions />
       <LockScreen />
     </div>
   )

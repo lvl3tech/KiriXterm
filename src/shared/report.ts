@@ -14,7 +14,7 @@ export const REPO_ISSUES_URL = 'https://github.com/lvl3tech/KiriXterm/issues/new
 const MAX_URL_BODY = 5500
 
 export function diagnosticsText(i: SystemInfo): string {
-  return `KiriXterm ${i.version}\nWindows ${i.os} (${i.arch})\nElectron ${i.electron}, Chrome ${i.chrome}`
+  return `KiriXshell ${i.version}\nWindows ${i.os} (${i.arch})\nElectron ${i.electron}, Chrome ${i.chrome}`
 }
 
 export function reportBody(kind: ReportKind, text: string, info?: SystemInfo): string {

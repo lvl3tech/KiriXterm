@@ -36,7 +36,7 @@ export const desktop = {
         const img = nativeImage.createFromDataURL(TRAY_16)
         img.addRepresentation({ scaleFactor: 2, dataURL: TRAY_32 })
         tray = new Tray(img)
-        tray.setToolTip('KiriXterm')
+        tray.setToolTip('KiriXshell')
         tray.on('click', () => desktop.show())
       }
       desktop.refreshTray()
@@ -63,7 +63,7 @@ export const desktop = {
         hotkey = combo
         return undefined
       }
-      return `${combo} is already used by another app. Pick another key for Show or hide KiriXterm.`
+      return `${combo} is already used by another app. Pick another key for Show or hide KiriXshell.`
     } catch {
       return `${combo} can't be used as a system-wide key. Pick another one.`
     }
@@ -78,7 +78,7 @@ export const desktop = {
       .slice(0, 8)
     tray.setContextMenu(
       Menu.buildFromTemplate([
-        { label: 'Show KiriXterm', click: () => desktop.show() },
+        { label: 'Show KiriXshell', click: () => desktop.show() },
         { type: 'separator' },
         ...(recent.length
           ? [{ label: 'Recent', enabled: false }, ...recent.map((h) => ({ label: h.name, click: () => (desktop.show(), deps.connect(h.id)) }))]
@@ -87,7 +87,7 @@ export const desktop = {
         { label: 'Report a bug…', click: () => (desktop.show(), deps.report('bug')) },
         { label: 'Request a feature…', click: () => (desktop.show(), deps.report('feature')) },
         { type: 'separator' },
-        { label: 'Quit KiriXterm', click: () => app.quit() }
+        { label: 'Quit KiriXshell', click: () => app.quit() }
       ])
     )
   },

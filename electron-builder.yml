@@ -1,5 +1,5 @@
-appId: com.kirixterm.app
-productName: KiriXterm
+appId: com.kirixshell.desktop
+productName: KiriXshell
 directories:
   buildResources: resources
   output: dist
@@ -8,14 +8,20 @@ files:
   - package.json
 # node-pty and serialport ship prebuilt Windows binaries for x64 and arm64 (N-API), so no C++ toolchain or rebuild is needed.
 npmRebuild: false
+publish: null
 asarUnpack:
   - node_modules/node-pty/**
   - node_modules/@serialport/bindings-cpp/**
 win:
+  icon: resources/icon.ico
+  signExecutable: false
   target:
     - nsis
   artifactName: ${productName}-Setup-${version}-${arch}.${ext}
 nsis:
   oneClick: false
+  differentialPackage: false
+  installerIcon: resources/icon.ico
+  uninstallerIcon: resources/icon.ico
   allowToChangeInstallationDirectory: true
   buildUniversalInstaller: false

@@ -1,13 +1,16 @@
-import { LayoutGrid, Monitor, Server } from 'lucide-react'
+import { LayoutGrid, Monitor, Server, Zap } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import type { Folder, Host, ShellProfile, Workspace } from '@shared/types'
 import { pathText } from '../tree'
 
-type Item = { key: string; label: string; sub?: string; icon: 'host' | 'shell' | 'workspace'; run: () => void }
+export type PaletteAction = { key: string; label: string; run: () => void }
 
-export function CommandPalette({ hosts, folders, shells, workspaces = [], onConnect, onOpenShell, onOpenWorkspace, onClose }: {
+type Item = { key: string; label: string; sub?: string; icon: 'host' | 'shell' | 'workspace' | 'action'; run: () => void }
+
+export function CommandPalette({ hosts, folders, shells, workspaces = [], actions = [], onConnect, onOpenShell, onOpenWorkspace, onClose }: {
   hosts: Host[]
   workspaces?: Workspace[]
+  actions?: PaletteAction[]
   onOpenWorkspace?: (w: Workspace) => void
   folders: Folder[]
   shells: ShellProfile[]
@@ -25,18 +28,20 @@ export function CommandPalette({ hosts, folders, shells, workspaces = [], onConn
         const path = pathText(byId, h.folderId)
         return { key: h.id, label: h.name, sub: `${path ? path + ' · ' : ''}${h.username ? h.username + '@' : ''}${h.host ?? ''}`, icon: 'host' as const, run: () => onConnect(h) }
       }),
+      ...actions.map((action) => ({ ...action, icon: 'action' as const, sub: 'Action' })),
       ...shells.map((s) => ({ key: 'sh-' + s.id, label: s.name, sub: 'Local shell', icon: 'shell' as const, run: () => onOpenShell(s) }))
     ]
     const n = q.toLowerCase()
     return n ? all.filter((i) => (i.label + ' ' + (i.sub ?? '')).toLowerCase().includes(n)) : all
-  }, [q, hosts, shells, workspaces, onConnect, onOpenShell, onOpenWorkspace, byId])
+  }, [q, hosts, shells, workspaces, actions, onConnect, onOpenShell, onOpenWorkspace, byId])
 
   return (
     <div className="modal-backdrop top" onMouseDown={onClose}>
       <div className="palette" onMouseDown={(e) => e.stopPropagation()}>
         <input
           autoFocus
-          placeholder="Connect to…"
+          placeholder="Find a session or action…"
+          aria-label="Find a session or action"
           value={q}
           onChange={(e) => {
             setQ(e.target.value)
@@ -62,7 +67,7 @@ export function CommandPalette({ hosts, folders, shells, workspaces = [], onConn
                 onClose()
               }}
             >
-              {it.icon === 'host' ? <Server size={15} className="row-icon" /> : it.icon === 'workspace' ? <LayoutGrid size={15} className="row-icon" /> : <Monitor size={15} className="row-icon" />}
+              {it.icon === 'host' ? <Server size={15} className="row-icon" /> : it.icon === 'workspace' ? <LayoutGrid size={15} className="row-icon" /> : it.icon === 'action' ? <Zap size={15} className="row-icon" /> : <Monitor size={15} className="row-icon" />}
               <span className="row-name">{it.label}</span>
               <span className="row-sub">{it.sub}</span>
             </button>

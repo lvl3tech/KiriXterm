@@ -103,8 +103,6 @@ describe('host options', () => {
     credentials: [{ id: 'en', name: 'Enable', kind: 'password', hasSecret: true }],
     vault: {},
     credVault: {},
-    aiProviders: [],
-    aiKeys: {},
     trash: []
   }
   const host: Host = { id: 'h', name: 'sw1', protocol: 'ssh', folderId: 'b', options: { backspace: 'ctrl-h' } }

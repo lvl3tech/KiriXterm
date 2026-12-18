@@ -36,7 +36,7 @@ export function ImportDialog({ onClose, onImported }: { onClose: () => void; onI
     }
   }
 
-  /** KiriXterm files: re-read with the passphrase so their saved passwords come along. */
+  /** KiriXshell files: re-read with the passphrase so their saved passwords come along. */
   async function unlock() {
     if (!file) return
     setError(undefined)
@@ -67,7 +67,7 @@ export function ImportDialog({ onClose, onImported }: { onClose: () => void; onI
         <h2>Import sessions</h2>
         {!result && (
           <>
-            <p className="muted">Pick an app. KiriXterm reads its saved sessions; nothing in the other app is changed.</p>
+            <p className="muted">Choose an app or a saved session file.</p>
             <div className="import-list">
               {!sources && <Loader2 className="spin" />}
               {sources?.map((s) => (
@@ -77,7 +77,7 @@ export function ImportDialog({ onClose, onImported }: { onClose: () => void; onI
                       {s.label} {s.available && <CheckCircle2 size={13} className="ok" />}
                     </div>
                     <div className="row-sub">
-                      {s.source === 'kirixterm' ? 'A file exported from KiriXterm' : s.available ? s.path : 'Not found on this PC'}
+                      {s.source === 'kirixterm' ? 'A file exported from KiriXshell or KiriXterm' : s.source === 'kirixshell' ? 'A session JSON export from the KiriXshell workspace' : s.available ? s.path : 'Not found on this PC'}
                     </div>
                   </div>
                   <span className="spacer" />
