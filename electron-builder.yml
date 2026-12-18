@@ -25,3 +25,6 @@ nsis:
   uninstallerIcon: resources/icon.ico
   allowToChangeInstallationDirectory: true
   buildUniversalInstaller: false
+  # KiriXshell is started by resources/installer.nsh, so the finish page's own "Run" checkbox would start it twice.
+  runAfterFinish: false
+  include: resources/installer.nsh
