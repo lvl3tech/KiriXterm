@@ -8,6 +8,11 @@ on:
     tags: ['v*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Existing draft KiriXshell release tag to build and attach'
+        type: string
+        required: false
 
 permissions:
   contents: write
@@ -17,6 +22,19 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.release_tag || github.ref }}
+
+      - name: Verify KiriXshell release source
+        if: inputs.release_tag
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          $app = Get-Content package.json -Raw | ConvertFrom-Json
+          if ($app.name -ne 'kirixshell' -or $env:RELEASE_TAG -ne "kirixshell-v$($app.version)") {
+            throw 'The tag does not match the checked-out KiriXshell version.'
+          }
 
       - uses: actions/setup-node@v7
         with:
@@ -28,12 +46,34 @@ jobs:
       - run: npm test
 
       - name: Build installer
-        run: npm run dist:win
+        shell: pwsh
         env:
-          # The installer is unsigned for now; this stops electron-builder looking for a certificate.
+          RELEASE_TAG: ${{ inputs.release_tag }}
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          if ($env:RELEASE_TAG) {
+            npm run dist:win:x64
+          } else {
+            npm run dist:win
+          }
+
+      - name: Attach installer to the draft release
+        if: inputs.release_tag
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          $app = Get-Content package.json -Raw | ConvertFrom-Json
+          $installer = "dist/KiriXshell-Setup-$($app.version)-x64.exe"
+          $release = gh release view $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --json isDraft | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or !$release.isDraft) {
+            throw 'The target KiriXshell release must be a draft.'
+          }
+          gh release upload $env:RELEASE_TAG $installer --repo $env:GITHUB_REPOSITORY
 
       - name: Check the arm64 build carries its native modules
+        if: ${{ !inputs.release_tag }}
         shell: pwsh
         run: |
           $u = 'dist/win-arm64-unpacked/resources/app.asar.unpacked/node_modules'
@@ -48,6 +88,7 @@ jobs:
           if-no-files-found: error
 
       - uses: actions/upload-artifact@v7
+        if: ${{ !inputs.release_tag }}
         with:
           name: KiriXterm-Windows-ARM64-Setup
           path: dist/*-arm64.exe
