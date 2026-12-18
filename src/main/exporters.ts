@@ -4,7 +4,7 @@ import { folderPath, folderTree } from './library'
 
 /**
  * Exports hosts (one, a folder with everything under it, or the whole tree) to a file other
- * apps or another KiriXterm can read. Pure apart from crypto, so it is unit tested.
+ * apps or another KiriXshell can read. Pure apart from crypto, so it is unit tested.
  */
 
 interface Lib {
@@ -39,9 +39,11 @@ export function pickScope(lib: Lib, scope: ExportScope): Picked {
   return { hosts: lib.hosts.map((h) => ({ host: h, path: pathOf(h, 0) })), label: 'All hosts', lib, base: 0 }
 }
 
-// ---------- KiriXterm's own file ----------
+// ---------- KiriXshell's own file ----------
 
-export const KIRI_KIND = 'kirixterm-export'
+export const KIRI_KIND = 'kirixshell-export'
+/** Files KiriXterm wrote carry the old kind and still import. */
+const KIRI_KINDS = [KIRI_KIND, 'kirixterm-export']
 
 interface KiriHost extends Omit<Host, 'id' | 'folderId' | 'credentialId' | 'enableCredentialId' | 'hasSavedPassword' | 'lastUsed' | 'order'> {
   /** Folder path, "A / B". */
@@ -142,10 +144,10 @@ export function toKiri(
 }
 
 export function isKiriFile(text: string) {
-  return /"kind"\s*:\s*"kirixterm-export"/.test(text.slice(0, 200))
+  return /"kind"\s*:\s*"kirix(?:shell|term)-export"/.test(text.slice(0, 200))
 }
 
-/** What a KiriXterm file adds besides hosts: shared credentials and, if unlocked, passwords. */
+/** What a KiriXshell file adds besides hosts: shared credentials and, if unlocked, passwords. */
 export interface KiriExtras {
   credentials: KiriCredential[]
   folders: KiriFolder[]
@@ -159,9 +161,9 @@ export function parseKiri(text: string, passphrase?: string): { result: ImportRe
   try {
     file = JSON.parse(text)
   } catch {
-    throw new Error('This is not a KiriXterm export file.')
+    throw new Error('This is not a KiriXshell export file.')
   }
-  if (file?.kind !== KIRI_KIND || !Array.isArray(file.hosts)) throw new Error('This is not a KiriXterm export file.')
+  if (!KIRI_KINDS.includes(file?.kind) || !Array.isArray(file.hosts)) throw new Error('This is not a KiriXshell export file.')
   const result: ImportResult = { source: 'kirixterm', hosts: [], skipped: [], hasSecrets: !!file.secrets }
   const extras: KiriExtras = {
     credentials: Array.isArray(file.credentials) ? file.credentials : [],
@@ -240,7 +242,7 @@ export function toMobaXterm(picked: Picked): { text: string; skipped: string[] }
 
 /** OpenSSH client config. Only SSH/SFTP hosts; folders become comments. */
 export function toOpenSsh(picked: Picked): { text: string; skipped: string[] } {
-  const out: string[] = ['# Exported from KiriXterm ' + new Date().toISOString().slice(0, 10), '']
+  const out: string[] = ['# Exported from KiriXshell ' + new Date().toISOString().slice(0, 10), '']
   const skipped: string[] = []
   const used = new Set<string>()
   let lastFolder: string | undefined
@@ -280,7 +282,7 @@ export function toCsv(picked: Picked, credentials: Credential[]): string {
 }
 
 export const EXT: Record<ExportFormat, { ext: string; name: string }> = {
-  kirixterm: { ext: 'kirixterm', name: 'KiriXterm export' },
+  kirixterm: { ext: 'kirixshell', name: 'KiriXshell export' },
   mobaxterm: { ext: 'mxtsessions', name: 'MobaXterm sessions' },
   openssh: { ext: 'config', name: 'OpenSSH config' },
   csv: { ext: 'csv', name: 'CSV spreadsheet' }

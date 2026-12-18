@@ -3,9 +3,9 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DEFAULT_SETTINGS, type Credential, type Folder, type Host, type Settings, type TrashEntry } from '@shared/types'
-import type { AiProvider } from '@shared/ai'
 import { addArubaSnippets, ARUBA_SNIPPET_LIBRARY_VERSION } from '@shared/arubaSnippets'
 import * as lib from './library'
+import { storeFileIn } from './dataDir'
 import type { KiriFolder } from './exporters'
 
 interface StoreFile extends lib.Library {
@@ -19,7 +19,7 @@ const dir = () => {
   if (!existsSync(d)) mkdirSync(d, { recursive: true })
   return d
 }
-const file = () => join(dir(), 'kirixterm.json')
+const file = () => storeFileIn(dir())
 
 let cache: StoreFile | undefined
 
@@ -33,8 +33,6 @@ function empty(): StoreFile {
     settings: { ...DEFAULT_SETTINGS },
     vault: {},
     credVault: {},
-    aiProviders: [],
-    aiKeys: {},
     trash: []
   }
 }
@@ -51,11 +49,15 @@ function load(): StoreFile {
   const settings = { ...DEFAULT_SETTINGS, ...raw?.settings }
   if (needsArubaSnippets && Array.isArray(raw?.settings?.snippets)) settings.snippets = addArubaSnippets(raw.settings.snippets)
   cache = { ...empty(), ...raw, version: 2, settings }
+  // KiriXshell's AI providers, keys and agent settings are gone with the AI features: drop them.
+  for (const k of ['aiProviders', 'aiKeys']) delete (cache as unknown as Record<string, unknown>)[k]
+  for (const k of ['mcpServer', 'aiContextLines', 'agentTabs', 'customAgents', 'aiWidth']) delete (settings as unknown as Record<string, unknown>)[k]
+  cache.trash = cache.trash.filter((t) => (t.kind as string) !== 'aiProvider')
   if (needsArubaSnippets) cache.arubaSnippetLibraryVersion = ARUBA_SNIPPET_LIBRARY_VERSION
   // Old versions stored flat "A / B / C" group names; convert them to nested folders once.
   const migrated = lib.migrate(cache)
   const purged = lib.purgeExpired(cache)
-  if (raw && (raw.version !== 2 || migrated || purged || needsArubaSnippets)) {
+  if (raw && (raw.version !== 2 || migrated || purged || needsArubaSnippets || 'aiProviders' in raw)) {
     if (raw.version !== 2 && existsSync(file())) writeFileSync(file() + '.v1.bak', readFileSync(file()))
     persist()
   }
@@ -101,7 +103,7 @@ export const store = {
       return h
     }),
   /**
-   * Adds imported hosts, skipping ones already saved. A KiriXterm file can also bring shared
+   * Adds imported hosts, skipping ones already saved. A KiriXshell file can also bring shared
    * credentials (matched by name, created if missing) and passwords, given by position in hosts.
    */
   addMany: (
@@ -140,7 +142,7 @@ export const store = {
         s.credentials.push(cred)
         return cred.id
       }
-      // Folder settings from a KiriXterm file fill in what the matching folder here doesn't set yet.
+      // Folder settings from a KiriXshell file fill in what the matching folder here doesn't set yet.
       for (const f of extras?.folders ?? []) {
         const id = lib.ensureFolderPath(s, f.path)
         const folder = id && s.folders.find((x) => x.id === id)
@@ -256,27 +258,6 @@ export const store = {
   listTrash: (): TrashEntry[] => load().trash.map((r) => entry(r)!),
   restore: (id: string) => change((s) => lib.restore(s, id)),
   purge: (id?: string) => change((s) => lib.purge(s, id)),
-
-  // AI providers
-  listAiProviders: (): AiProvider[] => load().aiProviders,
-  saveAiProvider: (p: AiProvider, apiKey?: string): AiProvider =>
-    change((s) => {
-      const prov = { ...p, id: p.id || randomUUID() }
-      if (apiKey !== undefined) {
-        if (apiKey === '') delete s.aiKeys[prov.id]
-        else s.aiKeys[prov.id] = encrypt(apiKey)
-      }
-      prov.hasKey = !!s.aiKeys[prov.id]
-      const i = s.aiProviders.findIndex((x) => x.id === prov.id)
-      if (i >= 0) s.aiProviders[i] = prov
-      else s.aiProviders.push(prov)
-      return prov
-    }),
-  removeAiProvider: (id: string) => change((s) => entry(lib.removeAiProvider(s, id))),
-  getAiKey: (id: string): string | undefined => {
-    const v = load().aiKeys[id]
-    return v ? decrypt(v) : undefined
-  },
 
   // Settings
   getSettings: (): Settings => load().settings,

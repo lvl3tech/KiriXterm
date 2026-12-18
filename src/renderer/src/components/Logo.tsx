@@ -1,4 +1,4 @@
-/** KiriXterm mark: a rounded tile with a prompt chevron and cursor. */
+/** KiriXshell mark: a rounded tile with a prompt chevron and cursor. */
 export function Logo({ size = 22 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden>

@@ -655,3 +655,5 @@ button:not(:disabled) { cursor: pointer; }
 .snippet-platform-filter { flex-shrink: 0; font-size: 12px; padding: 4px 8px; }
 .snippet-picker-name { display: grid; gap: 1px; min-width: 0; }
 .snippet-picker-name small { color: var(--muted); font-size: 10.5px; }
+.sftp-empty.idle { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; flex: 1; }
+.sftp-empty.idle strong { color: var(--text); font-weight: 600; }

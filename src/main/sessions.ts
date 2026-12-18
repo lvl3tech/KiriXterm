@@ -609,7 +609,7 @@ export const sessionOps = {
   },
   closeAll: () => {
     sessions.forEach((s) => s.close())
-    for (const id of [...logs.keys()]) stopLog(id, 'KiriXterm closed')
+    for (const id of [...logs.keys()]) stopLog(id, 'KiriXshell closed')
   },
   exists: (id: string) => sessions.has(id),
   /** Open sessions, for the MCP server. */

@@ -9,7 +9,7 @@ describe('report', () => {
     expect(u.origin + u.pathname).toBe('https://github.com/lvl3tech/KiriXterm/issues/new')
     expect(u.searchParams.get('title')).toBe('Crash on connect')
     expect(u.searchParams.get('labels')).toBe('bug')
-    expect(u.searchParams.get('body')).toContain('KiriXterm 0.7.0')
+    expect(u.searchParams.get('body')).toContain('KiriXshell 0.7.0')
     expect(new URL(issueUrl('feature', '', 'More', undefined)).searchParams.get('body')).not.toContain('Diagnostics')
     expect(new URL(issueUrl('feature', '', 'More')).searchParams.get('labels')).toBe('enhancement')
   })

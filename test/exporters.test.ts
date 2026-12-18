@@ -6,7 +6,7 @@ import { parseOpenSsh } from '../src/main/importers/openssh'
 import type { Credential, Host } from '../src/shared/types'
 
 function sample() {
-  const l: lib.Library = { hosts: [], folders: [], credentials: [], vault: {}, credVault: {}, aiProviders: [], aiKeys: {}, trash: [] }
+  const l: lib.Library = { hosts: [], folders: [], credentials: [], vault: {}, credVault: {}, trash: [] }
   const idfs = lib.ensureFolderPath(l, 'TEAM 2 / ANTIOCH HS 93 / IDFS')!
   const team = l.folders.find((f) => f.name === 'TEAM 2')!.id
   const cred: Credential = { id: 'c1', name: 'netadmin', username: 'netadmin', kind: 'password', hasSecret: true }

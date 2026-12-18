@@ -1,16 +1,13 @@
-import { AppWindow, Bot, CodeXml, FolderOpen, Layers3, Link2, Network, PanelsTopLeft, ShieldCheck, SquareTerminal, ChevronDown, ChevronRight, Columns2, FileText, Megaphone, FolderTree, KeyRound, Moon, PanelLeft, Pencil, Plus, RotateCw, LayoutGrid, StickyNote, Search, Settings as SettingsIcon, Sun, X, Zap } from 'lucide-react'
+import { AppWindow, CodeXml, FolderOpen, Layers3, Link2, Network, PanelsTopLeft, ShieldCheck, SquareTerminal, ChevronDown, ChevronRight, Columns2, FileText, Megaphone, FolderTree, KeyRound, Moon, PanelLeft, Pencil, Plus, RotateCw, LayoutGrid, StickyNote, Search, Settings as SettingsIcon, Sun, X, Zap } from 'lucide-react'
 import { Fragment, type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { AiProvider } from '@shared/ai'
-import { AI_INTEGRATIONS_ENABLED } from '@shared/features'
 import { DEFAULT_SERIAL, DEFAULT_SETTINGS, type Credential, type Folder, type Host, type ExportScope, type SessionStatus, type Workspace, type Settings, type ShellProfile, type TrashEntry } from '@shared/types'
-import { AiPanel } from './components/AiPanel'
 import { CommandPalette } from './components/CommandPalette'
 import { ExportDialog } from './components/ExportDialog'
 import { ReportDialog } from './components/ReportDialog'
 import type { ReportKind } from '@shared/report'
 import { COLORS as TAB_COLORS, FolderEditor, HostEditor } from './components/HostEditor'
 import { HostNotes } from './components/HostNotes'
-import { LockScreen, McpSuggestions, UpdateNotice } from './components/Guard'
+import { LockScreen, UpdateNotice } from './components/Guard'
 import { ImportDialog } from './components/ImportDialog'
 import { Logo } from './components/Logo'
 import { SettingsPage, type SettingsSection } from './components/SettingsPage'
@@ -19,7 +16,7 @@ import { SftpPanel } from './components/SftpPanel'
 import { Sidebar } from './components/Sidebar'
 import { TerminalView, type TabSpec } from './components/TerminalView'
 import { ConfirmDialog, ContextMenu, errText, Resizer, type ConfirmOptions, type ConfirmResult, type MenuRow } from './components/ui'
-import { askAiAbout, handedOff, sendToTab, terminals } from './terminals'
+import { handedOff, sendToTab, terminals } from './terminals'
 import { ButtonBar, CommandBar, SnippetPicker, VarDialog, type PendingSend, type SendTarget } from './components/Send'
 import { askedVars, buttonsFor, fillSnippet, toKeystrokes, type Snippet, type SnippetContext } from '@shared/snippets'
 import { actionFor, keyCapture } from '@shared/shortcuts'
@@ -46,7 +43,6 @@ export function App() {
   const [hosts, setHosts] = useState<Host[]>([])
   const [folders, setFolders] = useState<Folder[]>([])
   const [credentials, setCredentials] = useState<Credential[]>([])
-  const [providers, setProviders] = useState<AiProvider[]>([])
   const [shells, setShells] = useState<ShellProfile[]>([])
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS)
   const [loaded, setLoaded] = useState(false)
@@ -67,8 +63,8 @@ export function App() {
   const [palette, setPalette] = useState(false)
   const [report, setReport] = useState<ReportKind>()
   const [sidebar, setSidebar] = useState(true)
-  const [ai, setAi] = useState(() => AI_INTEGRATIONS_ENABLED && localStorage.getItem('ai.open') === '1')
-  const [sftp, setSftp] = useState(true)
+  // Remote files stay out of the way until asked for (rail button, status bar, Ctrl+Shift+F or the palette).
+  const [sftp, setSftp] = useState(false)
   const [tunnelOpen, setTunnelOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState<SettingsSection>()
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('appearance')
@@ -91,15 +87,11 @@ export function App() {
     setFolders(f)
   }, [])
   const reloadCredentials = useCallback(() => k.credentials.list().then(setCredentials), [])
-  const reloadProviders = useCallback(async () => {
-    if (AI_INTEGRATIONS_ENABLED) setProviders(await k.ai.providers())
-  }, [])
   const reloadAll = useCallback(() => {
     reloadLibrary()
     reloadCredentials()
-    reloadProviders()
     setTrashVersion((v) => v + 1)
-  }, [reloadLibrary, reloadCredentials, reloadProviders])
+  }, [reloadLibrary, reloadCredentials])
 
   useEffect(() => {
     reloadAll()
@@ -110,9 +102,6 @@ export function App() {
     })
   }, [reloadAll])
   useEffect(() => {
-    if (AI_INTEGRATIONS_ENABLED) localStorage.setItem('ai.open', ai ? '1' : '0')
-  }, [ai])
-  useEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light'
     k.window.setTheme(dark)
   }, [dark])
@@ -120,9 +109,8 @@ export function App() {
     const st = document.documentElement.style
     st.setProperty('--accent', settings.accent)
     st.setProperty('--sidebar-w', `${settings.sidebarWidth}px`)
-    st.setProperty('--ai-w', `${settings.aiWidth}px`)
     st.setProperty('--ui-size', `${settings.uiFontSize}px`)
-  }, [settings.accent, settings.sidebarWidth, settings.aiWidth, settings.uiFontSize])
+  }, [settings.accent, settings.sidebarWidth, settings.uiFontSize])
 
   const updateSettings = useCallback((patch: Partial<Settings>) => {
     setSettings((s) => ({ ...s, ...patch }))
@@ -135,7 +123,7 @@ export function App() {
 
   /** Live resizing: change the layout while dragging, save once on release. */
   const dragBase = useRef<Partial<Settings>>({})
-  const resizeProps = <K extends 'sidebarWidth' | 'aiWidth' | 'sftpHeight' | 'splitRatio'>(
+  const resizeProps = <K extends 'sidebarWidth' | 'sftpHeight' | 'splitRatio'>(
     key: K,
     toValue: (start: number, delta: number) => number,
     def: number
@@ -216,23 +204,6 @@ export function App() {
   )
   const openShell = useCallback((s: ShellProfile) => openTab({ title: s.name, kind: 'local', target: s.id }), [openTab])
 
-  // Ask AI about a tab's output: open the AI panel first if needed, then hand the question to the chat.
-  const aiRef = useRef(ai)
-  aiRef.current = ai
-  const askAbout = (tabId?: string) => {
-    if (!AI_INTEGRATIONS_ENABLED) return
-    const t = tabs.find((x) => x.id === tabId)
-    if (!t) return
-    const h = t.kind === 'host' ? hosts.find((x) => x.id === t.target) : undefined
-    const label = h ? `${h.name} (${h.protocol === 'local' ? 'local shell' : h.protocol.toUpperCase()})` : tabLabel(t)
-    if (aiRef.current) {
-      if (!askAiAbout(t.id, label)) flash('Nothing to ask about yet: the tab has no output.')
-    } else {
-      setAi(true)
-      setTimeout(() => askAiAbout(t.id, label) || flash('Nothing to ask about yet: the tab has no output.'), 200)
-    }
-  }
-
   // The tray menu's recent hosts, and messages from the main process (e.g. the hotkey is taken).
   const hostsRef = useRef(hosts)
   hostsRef.current = hosts
@@ -267,7 +238,7 @@ export function App() {
     }
   }, [loaded, hosts, shells, settings.restoreTabs, openTab])
   useEffect(() => {
-    if (restored.current) localStorage.setItem('tabs.last', JSON.stringify(tabs.filter((t) => t.kind !== 'agent' && t.kind !== 'install').map(({ id: _id, handoff: _h, ...t }) => t)))
+    if (restored.current) localStorage.setItem('tabs.last', JSON.stringify(tabs.map(({ id: _id, handoff: _h, ...t }) => t)))
   }, [tabs])
 
   const selectTab = (id: string) => {
@@ -410,7 +381,6 @@ export function App() {
         { label: 'Rename tab…', icon: <Pencil size={14} />, run: () => setRenaming(t.id) },
         { swatches: TAB_COLORS, label: 'Tab color', current: t.color, pick: (color) => patchTab(t.id, { color }) },
         null,
-        ...(AI_INTEGRATIONS_ENABLED ? [{ label: 'Ask AI about this output', icon: <Bot size={14} />, run: () => askAbout(t.id) }] : []),
         { label: 'Move to new window', icon: <AppWindow size={14} />, run: () => detachTab(t.id) },
         { label: 'Reconnect', icon: <RotateCw size={14} />, disabled: t.kind !== 'host' || !isDown(t.id), run: () => terminals.get(t.id)?.reconnect?.() },
         { label: `Reconnect all disconnected (${downHosts().length})`, disabled: downHosts().length === 0, run: reconnectAll },
@@ -505,10 +475,6 @@ export function App() {
     })
     if (r.ok) afterDelete(await k.credentials.remove(c.id), `credential “${c.name}”`)
   }
-  const removeProvider = async (p: AiProvider) => {
-    const r = await ask({ title: `Remove ${p.name}?`, body: <p>Its saved API key is removed too. You can restore it from Recently deleted for 30 days.</p>, confirmLabel: 'Remove', danger: true })
-    if (r.ok) afterDelete(await k.ai.removeProvider(p.id), p.name)
-  }
   const undo = async (trashId: string) => {
     setToast(undefined)
     await k.trash.restore(trashId)
@@ -534,7 +500,6 @@ export function App() {
         nextTab: () => step(1),
         prevTab: () => step(-1),
         split: () => splitRight(),
-        ...(AI_INTEGRATIONS_ENABLED ? { ai: () => setAi((v) => !v), askAi: () => askAbout(focused ?? active) } : {}),
         sftp: () => setSftp((v) => !v),
         lockNow: () => k.lock.now(),
         commandBar: () => setCommandBar((v) => !v)
@@ -581,6 +546,13 @@ export function App() {
       flash(errText(e))
     }
   }
+  const sftpIdleReason = !focusedTab
+    ? 'Open an SSH connection, then come back here to browse its files.'
+    : focusedHost?.protocol === 'ssh'
+      ? status[focusedTab.id] === 'connected'
+        ? undefined
+        : 'This SSH tab is not connected yet. Finish connecting in the terminal (for example, answer the host key question) and the files appear.'
+      : `Remote files work over SSH. This tab is ${focusedHost ? focusedHost.protocol.toUpperCase() : 'a local shell'}.`
   const sftpSession = focusedHost?.protocol === 'ssh' && focusedTab && status[focusedTab.id] === 'connected' ? terminals.get(focusedTab.id)?.sessionId : undefined
   const crumbs = focusedHost ? pathTo(byId, focusedHost.folderId) : []
 
@@ -599,7 +571,7 @@ export function App() {
 
   return (
     <div
-      className={'app' + (sidebar ? '' : ' no-sidebar') + (ai ? ' with-ai' : '') + (settings.showStatusBar ? '' : ' no-statusbar')}
+      className={'app' + (sidebar ? '' : ' no-sidebar') + (settings.showStatusBar ? '' : ' no-statusbar')}
       style={{ fontSize: settings.uiFontSize }}
     >
       <header className="titlebar">
@@ -640,9 +612,6 @@ export function App() {
         <button className={tunnelOpen ? 'on' : ''} title="SSH tunnels" onClick={() => setTunnelOpen(true)}>
           <Network size={19} />
         </button>
-        {AI_INTEGRATIONS_ENABLED && <button className={ai ? 'on' : ''} title="AI assistant (Ctrl+Shift+A)" aria-pressed={ai} onClick={() => setAi((v) => !v)}>
-          <Bot size={19} />
-        </button>}
       </nav>
 
       {sidebar && (
@@ -691,16 +660,6 @@ export function App() {
           {...resizeProps('sidebarWidth', (v, d) => clamp(v + d, 200, Math.min(640, window.innerWidth * 0.5)), 231)}
         />
       )}
-      {ai && (
-        <Resizer
-          axis="x"
-          className="edge"
-          style={{ right: settings.aiWidth - 4 }}
-          title="Drag to resize the AI panel, double-click to reset"
-          {...resizeProps('aiWidth', (v, d) => clamp(v - d, 280, Math.min(900, window.innerWidth * 0.6)), 360)}
-        />
-      )}
-
       <main className="content">
         <section className="workspace-heading">
           <div>
@@ -911,6 +870,7 @@ export function App() {
           <SftpPanel
             key={sftpSession ?? 'inactive'}
             sessionId={sftpSession}
+            idleReason={sftpIdleReason}
             title={focusedTab?.title ?? ''}
             height={settings.sftpHeight}
             resizer={
@@ -1034,23 +994,8 @@ export function App() {
             <button className={sftp ? 'on' : ''} onClick={() => setSftp((v) => !v)} title="File browser (Ctrl+Shift+F)">
               <FolderTree size={13} /> SFTP
             </button>
-            {AI_INTEGRATIONS_ENABLED && <button className={ai ? 'on' : ''} onClick={() => setAi((v) => !v)} title="AI assistant (Ctrl+Shift+A)">
-              <Bot size={13} /> AI
-            </button>}
           </footer>
         )}
-
-      {ai && (
-        <AiPanel
-          activeTabId={focusedTab?.id}
-          dark={dark}
-          settings={settings}
-          providers={providers}
-          onOpenSettings={() => openSettings('ai')}
-          onSettings={updateSettings}
-          onClose={() => setAi(false)}
-        />
-      )}
 
       {tunnelOpen && <TunnelDialog key={sftpSession} sessionId={sftpSession} title={focusedTab?.title} onClose={() => setTunnelOpen(false)} />}
 
@@ -1059,16 +1004,13 @@ export function App() {
           settings={settings}
           shells={shells}
           credentials={credentials}
-          providers={providers}
           section={settingsSection}
           onSection={setSettingsSection}
           onChange={updateSettings}
           folders={folders}
           focusSnippet={focusSnippet}
           onCredentialsChanged={reloadCredentials}
-          onProvidersChanged={reloadProviders}
           onDeleteCredential={deleteCredential}
-          onRemoveProvider={removeProvider}
           trashVersion={trashVersion}
           onRestored={reloadAll}
           onReport={setReport}
@@ -1167,7 +1109,6 @@ export function App() {
       {report && <ReportDialog kind={report} onClose={() => setReport(undefined)} />}
       {exportScope && <ExportDialog scope={exportScope} onClose={() => setExportScope(undefined)} />}
       {tabMenu && <ContextMenu {...tabMenu} onClose={() => setTabMenu(undefined)} />}
-      {AI_INTEGRATIONS_ENABLED && <McpSuggestions />}
       <UpdateNotice />
       <LockScreen />
       {toast && (

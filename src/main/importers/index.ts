@@ -65,7 +65,7 @@ export const LABELS: Record<ImportSource, string> = {
   winscp: 'WinSCP',
   securecrt: 'SecureCRT',
   termius: 'Termius',
-  kirixterm: 'KiriXterm export',
+  kirixterm: 'KiriXshell export',
   kirixshell: 'KiriXshell session JSON'
 }
 
@@ -131,7 +131,7 @@ export async function runImport(source: ImportSource, filePath?: string): Promis
       if (statSync(filePath).size > 1024 * 1024) throw new Error('The session export must be smaller than 1 MiB.')
       return parseKiriXshell(read(filePath))
     case 'kirixterm':
-      if (!filePath) throw new Error('Pick a .kirixterm file.')
+      if (!filePath) throw new Error('Pick a .kirixshell file.')
       return parseKiri(read(filePath)).result
     case 'termius':
       throw new Error('Termius import is not supported yet: Termius does not offer a session export file this app can read.')
