@@ -11,6 +11,7 @@ import { parseMobaXterm } from './mobaxterm'
 import { parseOpenSsh } from './openssh'
 import { parsePuttyReg } from './putty'
 import { mergeResults, parseSecureCrtSession } from './securecrt'
+import { looksLikeSuperPutty, parseSuperPutty } from './superputty'
 import { parseTabby } from './tabby'
 import { parseWinScp } from './winscp'
 
@@ -30,7 +31,9 @@ const paths = {
   tabby: () => [join(env('APPDATA'), 'tabby', 'config.yaml')].find(existsSync),
   openssh: () => [join(homedir(), '.ssh', 'config')].find(existsSync),
   winscpIni: () => [join(env('APPDATA'), 'WinSCP.ini')].find(existsSync),
-  securecrt: () => [join(env('APPDATA'), 'VanDyke', 'Config', 'Sessions')].find(existsSync)
+  securecrt: () => [join(env('APPDATA'), 'VanDyke', 'Config', 'Sessions')].find(existsSync),
+  superputty: () =>
+    [join(homedir(), 'Documents', 'SuperPuTTY', 'Sessions.xml'), join(env('APPDATA'), 'SuperPuTTY', 'Sessions.xml')].find(existsSync)
 }
 
 async function regExport(key: string): Promise<string | undefined> {
@@ -64,6 +67,7 @@ export const LABELS: Record<ImportSource, string> = {
   openssh: 'OpenSSH config',
   winscp: 'WinSCP',
   securecrt: 'SecureCRT',
+  superputty: 'SuperPuTTY',
   termius: 'Termius',
   kirixterm: 'KiriXshell export',
   kirixshell: 'KiriXshell session JSON'
@@ -77,6 +81,7 @@ export async function detectSources() {
     openssh: { available: !!paths.openssh(), path: paths.openssh() },
     winscp: { available: !!paths.winscpIni() || (await regExists(WINSCP_KEY)), path: paths.winscpIni() ?? WINSCP_KEY },
     securecrt: { available: !!paths.securecrt(), path: paths.securecrt() },
+    superputty: { available: !!paths.superputty(), path: paths.superputty() },
     // Only from a file someone exported; there is no default location.
     kirixterm: { available: false, path: undefined },
     kirixshell: { available: false, path: undefined }
@@ -91,7 +96,15 @@ export async function runImport(source: ImportSource, filePath?: string): Promis
     case 'putty': {
       const text = filePath ? read(filePath) : await regExport(PUTTY_KEY)
       if (!text) throw new Error('No PuTTY sessions found. You can also pick a .reg export file.')
-      return parsePuttyReg(text)
+      // A SuperPuTTY Sessions.xml picked under PuTTY still works.
+      return looksLikeSuperPutty(text) ? parseSuperPutty(text) : parsePuttyReg(text)
+    }
+    case 'superputty': {
+      const p = filePath ?? paths.superputty()
+      if (!p) throw new Error('SuperPuTTY Sessions.xml was not found. In SuperPuTTY use File > Export, then pick that file.')
+      const text = read(p)
+      if (!looksLikeSuperPutty(text)) throw new Error('That file is not a SuperPuTTY Sessions.xml.')
+      return parseSuperPutty(text)
     }
     case 'mobaxterm': {
       const p = filePath ?? paths.mobaxterm()

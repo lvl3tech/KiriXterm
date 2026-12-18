@@ -3,6 +3,7 @@ import { parseMobaXterm } from '../src/main/importers/mobaxterm'
 import { parseOpenSsh } from '../src/main/importers/openssh'
 import { parsePuttyReg } from '../src/main/importers/putty'
 import { parseSecureCrtSession } from '../src/main/importers/securecrt'
+import { looksLikeSuperPutty, parseSuperPutty } from '../src/main/importers/superputty'
 import { parseTabby } from '../src/main/importers/tabby'
 import { parseWinScp } from '../src/main/importers/winscp'
 
@@ -150,5 +151,37 @@ describe('SecureCRT', () => {
   it('parses a session file with hex port', () => {
     const r = parseSecureCrtSession(`S:"Protocol Name"=SSH2\nS:"Hostname"=router.example.com\nS:"Username"=netops\nD:"[SSH2] Port"=00000016\n`, 'core-router', 'Network')
     expect(r.hosts[0]).toMatchObject({ name: 'core-router', group: 'Network', host: 'router.example.com', port: 22, username: 'netops' })
+  })
+})
+
+describe('SuperPuTTY', () => {
+  const xml = `<?xml version="1.0" encoding="utf-8"?>
+<ArrayOfSessionData xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+  <SessionData SessionId="Site A/Core/core-1" SessionName="core-1" ImageKey="computer" Host="10.0.0.1" Port="22" Proto="SSH" PuttySession="Default Settings" Username="admin" ExtraArgs="" SPSLFileName="" />
+  <SessionData SessionId="Site A/old &amp; slow" SessionName="old &amp; slow" Host="10.0.0.2" Port="23" Proto="Telnet" PuttySession="Default Settings" Username="" ExtraArgs="" />
+  <SessionData SessionId="Lab/key box" SessionName="key box" Host="lab.example" Port="2222" Proto="SSH2" Username="" ExtraArgs='-l root -i "C:\\keys\\lab.ppk"' />
+  <SessionData SessionId="Top" SessionName="Top" Host="1.1.1.1" Port="22" Proto="SSH" Username="u" />
+  <SessionData SessionId="Console" SessionName="Console" Host="COM3" Port="9600" Proto="Serial" />
+  <SessionData SessionId="Remote" SessionName="Remote" Host="10.9.9.9" Port="3389" Proto="RDP" />
+  <SessionData SessionId="Empty" SessionName="Empty" Host="" Port="22" Proto="SSH" />
+</ArrayOfSessionData>`
+  const r = parseSuperPutty(xml)
+  it('detects the file', () => {
+    expect(looksLikeSuperPutty(xml)).toBe(true)
+    expect(looksLikeSuperPutty('Windows Registry Editor Version 5.00')).toBe(false)
+  })
+  it('keeps folders from the session path', () => {
+    const core = r.hosts.find((h) => h.name === 'core-1')!
+    expect(core).toMatchObject({ host: '10.0.0.1', port: 22, username: 'admin', protocol: 'ssh', group: 'Site A / Core' })
+    expect(r.hosts.find((h) => h.name === 'Top')!.group).toBeUndefined()
+  })
+  it('reads telnet, serial, entities and ExtraArgs', () => {
+    expect(r.hosts.find((h) => h.name === 'old & slow')).toMatchObject({ protocol: 'telnet', port: 23 })
+    expect(r.hosts.find((h) => h.name === 'Console')).toMatchObject({ protocol: 'serial', host: 'COM3' })
+    expect(r.hosts.find((h) => h.name === 'key box')).toMatchObject({ username: 'root', keyPath: 'C:\\keys\\lab.ppk', auth: 'key', port: 2222 })
+  })
+  it('skips what it cannot convert', () => {
+    expect(r.hosts).toHaveLength(5)
+    expect(r.skipped.map((s) => s.name).sort()).toEqual(['Empty', 'Remote'])
   })
 })

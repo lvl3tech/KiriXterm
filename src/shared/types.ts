@@ -189,7 +189,7 @@ export interface FolderStats {
   folders: number
 }
 
-export type ImportSource = 'putty' | 'mobaxterm' | 'tabby' | 'openssh' | 'winscp' | 'securecrt' | 'termius' | 'kirixterm' | 'kirixshell'
+export type ImportSource = 'putty' | 'mobaxterm' | 'tabby' | 'openssh' | 'winscp' | 'securecrt' | 'superputty' | 'termius' | 'kirixterm' | 'kirixshell'
 
 /** What to export: one host, a folder with everything under it, or every host. */
 export type ExportScope = { kind: 'all' } | { kind: 'folder'; id: string } | { kind: 'host'; id: string }
