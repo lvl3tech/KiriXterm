@@ -6,7 +6,7 @@ directories:
 files:
   - out/**
   - package.json
-# node-pty and serialport ship prebuilt Windows binaries (N-API), so no C++ toolchain or rebuild is needed.
+# node-pty and serialport ship prebuilt Windows binaries for x64 and arm64 (N-API), so no C++ toolchain or rebuild is needed.
 npmRebuild: false
 asarUnpack:
   - node_modules/node-pty/**
@@ -14,7 +14,8 @@ asarUnpack:
 win:
   target:
     - nsis
-  artifactName: ${productName}-Setup-${version}.${ext}
+  artifactName: ${productName}-Setup-${version}-${arch}.${ext}
 nsis:
   oneClick: false
   allowToChangeInstallationDirectory: true
+  buildUniversalInstaller: false
