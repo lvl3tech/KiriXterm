@@ -54,12 +54,23 @@ export function friendlyAiError(p: Pick<AiProvider, 'baseUrl' | 'name' | 'model'
   return { message: `${name} returned an error (${status})${message ? `: ${message}` : '.'}` }
 }
 
+/** A local server refuses connections both when the app is closed and when its server switch is off, so the message covers both. */
+function localRefused(p: Pick<AiProvider, 'baseUrl' | 'name'>): string {
+  const at = `Couldn't reach ${p.name} at ${p.baseUrl}.`
+  const how = /lm ?studio|:1234\b/i.test(`${p.name} ${p.baseUrl}`)
+    ? 'In LM Studio open Developer (Model Server) and turn Status on so it says Running.'
+    : /ollama|:11434\b/i.test(`${p.name} ${p.baseUrl}`)
+      ? 'For Ollama, make sure it is running (the llama icon in the tray, or `ollama serve`).'
+      : 'Make sure its local server is switched on.'
+  return `${at} If the app is open, its local server may be off. ${how} Also check the port in the Base URL matches the one it shows.`
+}
+
 /** Network-level failures: nothing listening, no internet, DNS, timeouts. */
 export function friendlyNetworkError(p: Pick<AiProvider, 'baseUrl' | 'name'>, err: Error & { cause?: { code?: string } }): FriendlyError {
   const code = err.cause?.code ?? ''
   const local = /127\.0\.0\.1|localhost/.test(p.baseUrl)
   if (code === 'ECONNREFUSED')
-    return { message: local ? `${p.name} isn't running on this PC. Start it and try again.` : `Couldn't connect to ${safeHost(p.baseUrl)}.` }
+    return { message: local ? localRefused(p) : `Couldn't connect to ${safeHost(p.baseUrl)}.` }
   if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') return { message: `Couldn't find ${safeHost(p.baseUrl)}. Check your internet connection or the base URL.` }
   if (err.name === 'TimeoutError' || code === 'ETIMEDOUT') return { message: `${p.name} didn't answer in time. Check your connection and try again.` }
   return { message: err.message }
