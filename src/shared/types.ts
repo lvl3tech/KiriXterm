@@ -262,6 +262,8 @@ export interface UpdateInfo {
   latest?: { version: string; url: string; prerelease: boolean; notes: string }
   /** The installer for `latest` is downloaded and checked; it installs on quit or on "Restart to update". */
   ready?: boolean
+  /** The installer for `latest` is being downloaded now. */
+  downloading?: boolean
   error?: string
 }
 
@@ -300,7 +302,8 @@ export interface Settings {
   /** How many automatic backups to keep. */
   backupKeep: number
   /** Which releases to tell you about. */
-  updateChannel: 'stable' | 'beta' | 'off'
+  /** Daily check for new versions; a new one is downloaded in the background and installs on "Restart to update" or when the app is closed. */
+  updateCheck: 'stable' | 'beta' | 'off'
   // Hosts
   hostSort: 'name' | 'recent' | 'manual'
   // Terminal
@@ -391,7 +394,7 @@ export const DEFAULT_SETTINGS: Settings = {
   lockWithWindows: false,
   autoBackup: true,
   backupKeep: 10,
-  updateChannel: 'off',
+  updateCheck: 'stable',
   vibrancy: 'none',
   hostSort: 'name',
   fontFamily: '"Cascadia Code", "JetBrains Mono", Consolas, monospace',
@@ -593,6 +596,8 @@ export interface KiriApi {
     check(): Promise<UpdateInfo | undefined>
     last(): Promise<UpdateInfo | undefined>
     onAvailable(cb: (u: UpdateInfo) => void): () => void
+    /** Whether this build can download and install updates itself (a packaged Windows install). */
+    canInstall(): Promise<boolean>
     /** Closes the app and runs the downloaded installer. Only does something when `ready`. */
     install(): Promise<void>
   }

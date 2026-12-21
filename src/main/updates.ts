@@ -14,8 +14,9 @@ const RELEASES = 'https://api.github.com/repos/lvl3tech/KiriXterm/releases?per_p
  * updates itself; anything else (dev runs, Linux test boxes) keeps the "see what's new" link only.
  */
 let downloading: string | undefined
+export const canSelfUpdate = () => app.isPackaged && process.platform === 'win32'
 export function downloadUpdate(version: string, beta: boolean, onProgress: (ready: boolean, error?: string) => void) {
-  if (!app.isPackaged || process.platform !== 'win32' || downloading === version) return
+  if (!canSelfUpdate() || downloading === version) return
   downloading = version
   autoUpdater.autoDownload = true
   autoUpdater.autoInstallOnAppQuit = true

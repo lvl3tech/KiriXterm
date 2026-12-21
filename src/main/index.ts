@@ -24,7 +24,7 @@ import { homedir, release as osRelease } from 'node:os'
 import { desktop } from './desktop'
 import { lock } from './lock'
 import { autoBackup, backupNow, listBackups, readBackup, restoreBackup } from './backup'
-import { checkForUpdate, downloadUpdate, installNow, type UpdateInfo } from './updates'
+import { canSelfUpdate, checkForUpdate, downloadUpdate, installNow, type UpdateInfo } from './updates'
 
 const extensionsDir = () => join(store.dataDir(), 'extensions')
 let shellCache: { at: number; list: ReturnType<typeof detectShells> } | undefined
@@ -41,19 +41,22 @@ let win: BrowserWindow | undefined
 let lastUpdate: UpdateInfo | undefined
 
 async function runUpdateCheck(force = false): Promise<UpdateInfo | undefined> {
-  const channel = store.getSettings().updateChannel
+  const channel = store.getSettings().updateCheck
   if (channel === 'off' && !force) return lastUpdate
   const u = await checkForUpdate(app.getVersion(), channel === 'beta' ? 'beta' : 'stable')
-  lastUpdate = u
-  if (u.latest) {
-    win?.webContents.send('app:update', u)
-    downloadUpdate(u.latest.version, channel === 'beta', (ready) => {
-      if (!ready || !lastUpdate) return
-      lastUpdate = { ...lastUpdate, ready: true }
+  const sameAsBefore = !!u.latest && lastUpdate?.latest?.version === u.latest.version
+  // A download that already finished stays finished when the next check finds the same version.
+  lastUpdate = sameAsBefore && lastUpdate?.ready ? { ...u, ready: true } : u
+  if (u.latest && !lastUpdate.ready && canSelfUpdate()) {
+    lastUpdate = { ...lastUpdate, downloading: true }
+    downloadUpdate(u.latest.version, channel === 'beta', (ready, error) => {
+      if (!lastUpdate?.latest || lastUpdate.latest.version !== u.latest!.version) return
+      lastUpdate = ready ? { ...lastUpdate, ready: true, downloading: false } : { ...lastUpdate, downloading: false, error: `Couldn't download the update (${error}).` }
       win?.webContents.send('app:update', lastUpdate)
     })
   }
-  return u
+  if (lastUpdate.latest) win?.webContents.send('app:update', lastUpdate)
+  return lastUpdate
 }
 
 /** Passwords typed at login, held in memory only until the user answers "Save password?". */
@@ -609,6 +612,7 @@ function registerIpcRest() {
   // Updates
   handle('updates:check', () => runUpdateCheck(true))
   handle('updates:last', () => lastUpdate)
+  handle('updates:can-install', () => canSelfUpdate())
   handle('updates:install', () => (lastUpdate?.ready ? installNow() : undefined))
 
   handle('app:systemInfo', () => ({

@@ -99,7 +99,7 @@ function load(): StoreFile {
   cache = { ...empty(), ...raw, version: 2, settings }
   // KiriXshell's AI providers, keys and agent settings are gone with the AI features: drop them.
   for (const k of ['aiProviders', 'aiKeys']) delete (cache as unknown as Record<string, unknown>)[k]
-  for (const k of ['mcpServer', 'aiContextLines', 'agentTabs', 'customAgents', 'aiWidth']) delete (settings as unknown as Record<string, unknown>)[k]
+  for (const k of ['updateChannel', 'mcpServer', 'aiContextLines', 'agentTabs', 'customAgents', 'aiWidth']) delete (settings as unknown as Record<string, unknown>)[k]
   cache.trash = cache.trash.filter((t) => (t.kind as string) !== 'aiProvider')
   if (needsArubaSnippets) cache.arubaSnippetLibraryVersion = ARUBA_SNIPPET_LIBRARY_VERSION
   // Old versions stored flat "A / B / C" group names; convert them to nested folders once.

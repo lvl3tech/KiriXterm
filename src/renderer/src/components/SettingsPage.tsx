@@ -293,7 +293,7 @@ export function SettingsPage(p: Props) {
     { section: 'data', label: 'Lock when Windows locks', hint: 'When you press Win+L or Windows locks itself.', keywords: 'win+l security', control: toggle('lockWithWindows') },
     { section: 'data', label: 'Back up every day', hint: 'A copy of your hosts, folders and settings in the backups folder. Saved passwords stay encrypted for your Windows account.', keywords: 'backup restore', control: toggle('autoBackup') },
     { section: 'data', label: 'Daily backups to keep', keywords: 'backup', control: num('backupKeep', 1, 60, 1, 'backups') },
-    { section: 'data', label: 'Tell me about new versions', hint: 'Checks GitHub once a day. Nothing is downloaded or installed by itself.', keywords: 'update release beta channel', control: seg('updateChannel', [['stable', 'Stable'], ['beta', 'Stable and beta'], ['off', 'Never']]) }
+    { section: 'about', label: 'Check for updates', hint: 'Checks GitHub once a day and downloads a new version in the background. It installs when you press Restart to update, or the next time you close KiriXshell. Only releases from the KiriXshell repository on GitHub are used, and each download is verified.', keywords: 'update upgrade release beta channel auto automatic', control: seg('updateCheck', [['stable', 'Automatically'], ['beta', 'Including betas'], ['off', 'Never']]) }
   ]
 
   const needle = q.trim().toLowerCase()
@@ -578,7 +578,6 @@ function DataPanels({ settings, onChange }: { settings: Settings; onChange: (p: 
     <>
       <LockPanel />
       <Backups />
-      <Updates channel={settings.updateChannel} />
       <RawSettings settings={settings} onChange={onChange} />
     </>
   )
@@ -720,50 +719,57 @@ function Backups() {
   )
 }
 
-function Updates({ channel }: { channel: Settings['updateChannel'] }) {
+function Updates() {
   const [u, setU] = useState<UpdateInfo>()
   const [busy, setBusy] = useState(false)
-  const [version, setVersion] = useState('')
+  const [can, setCan] = useState(true)
   useEffect(() => {
     window.kiri.updates.last().then(setU)
-    window.kiri.app.version().then(setVersion)
+    window.kiri.updates.canInstall().then(setCan)
+    return window.kiri.updates.onAvailable(setU)
   }, [])
+  const status = u?.error
+    ? u.error
+    : u?.latest
+      ? u.ready
+        ? `${u.latest.version}${u.latest.prerelease ? ' (beta)' : ''} is downloaded and ready.`
+        : u.downloading
+          ? `Downloading ${u.latest.version}…`
+          : can
+            ? `${u.latest.version} is available.`
+            : `${u.latest.version} is available. This copy can’t update itself, so download it from GitHub.`
+      : u
+        ? `Up to date (checked ${new Date(u.checked).toLocaleTimeString()}).`
+        : 'Not checked yet.'
   return (
-    <div className="set-group">
-      <div className="set-row">
-        <div className="set-label">
-          <span>Version {version}</span>
-          <span className="hint">
-            {u?.error
-              ? u.error
-              : u?.latest
-                ? `${u.latest.version}${u.latest.prerelease ? ' (beta)' : ''} is available.`
-                : u
-                  ? `Up to date (checked ${new Date(u.checked).toLocaleTimeString()}).`
-                  : channel === 'off'
-                    ? 'Not checking for new versions.'
-                    : 'Not checked yet.'}
-          </span>
-        </div>
-        <span className="ws-row">
-          {u?.latest && (
-            <button className="btn small primary" onClick={() => window.kiri.app.openExternal(u.latest!.url)}>
-              See what’s new
-            </button>
-          )}
-          <button
-            className="btn small"
-            disabled={busy}
-            onClick={async () => {
-              setBusy(true)
-              setU(await window.kiri.updates.check())
-              setBusy(false)
-            }}
-          >
-            {busy ? 'Checking…' : 'Check now'}
-          </button>
-        </span>
+    <div className="set-row">
+      <div className="set-label">
+        <span>Updates</span>
+        <span className="hint">{status}</span>
       </div>
+      <span className="ws-row">
+        {u?.latest && (
+          <button className="btn small" onClick={() => window.kiri.app.openExternal(u.latest!.url)}>
+            See what’s new
+          </button>
+        )}
+        {u?.ready && (
+          <button className="btn small primary" onClick={() => window.kiri.updates.install()}>
+            Restart to update
+          </button>
+        )}
+        <button
+          className="btn small"
+          disabled={busy || !!u?.downloading}
+          onClick={async () => {
+            setBusy(true)
+            setU(await window.kiri.updates.check())
+            setBusy(false)
+          }}
+        >
+          {busy ? 'Checking…' : 'Check now'}
+        </button>
+      </span>
     </div>
   )
 }
@@ -963,10 +969,11 @@ function About({ onReport }: { onReport: (k: ReportKind) => void }) {
     <div className="set-group">
       <div className="set-row">
         <div className="set-label">
-          <span>KiriXshell {v}</span>
+          <span>KiriXshell {v ? `version ${v}` : ''}</span>
           <span className="hint">Your hosts and settings are saved in your Windows user profile (AppData). Saved passwords inside it are encrypted with Windows DPAPI.</span>
         </div>
       </div>
+      <Updates />
       <div className="set-row">
         <div className="set-label">
           <span>Feedback</span>
