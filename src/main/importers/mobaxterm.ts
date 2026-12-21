@@ -5,10 +5,10 @@ import { parseIni } from './ini'
 const TYPES: Record<string, { protocol?: Protocol; label: string; port: number }> = {
   '0': { protocol: 'ssh', label: 'SSH', port: 22 },
   '1': { protocol: 'telnet', label: 'Telnet', port: 23 },
-  '4': { protocol: 'rdp', label: 'RDP', port: 3389 },
+  '4': { label: 'RDP', port: 3389 }, // KiriXshell cannot open RDP, so it is listed as skipped rather than saved as a dead entry
   '5': { label: 'VNC', port: 5900 },
   '6': { label: 'FTP', port: 21 },
-  '7': { protocol: 'sftp', label: 'SFTP', port: 22 },
+  '7': { protocol: 'ssh', label: 'SFTP (imported as SSH)', port: 22 }, // the file panel works on any SSH tab
   '8': { protocol: 'serial', label: 'Serial', port: 0 },
   '12': { protocol: 'ssh', label: 'Mosh (imported as SSH)', port: 22 }
 }

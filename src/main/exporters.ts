@@ -1,5 +1,6 @@
 import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'node:crypto'
 import type { Credential, ExportFormat, ExportScope, Folder, Host, ImportResult } from '@shared/types'
+import { KIRI_IMPORT_HOST_FIELDS } from '@shared/importRisk'
 import { folderPath, folderTree } from './library'
 
 /**
@@ -178,8 +179,11 @@ export function parseKiri(text: string, passphrase?: string): { result: ImportRe
       return
     }
     index.set(i, result.hosts.length)
-    const { credential, enableCredential, ...rest } = h
-    result.hosts.push({ ...rest, credentialName: credential, enableCredentialName: enableCredential, source: 'kirixterm' })
+    // Only known fields come across, so a shared file cannot set ids, saved-password flags or anything new.
+    const { credential, enableCredential } = h as unknown as { credential?: string; enableCredential?: string }
+    const rest: Record<string, unknown> = {}
+    for (const k of KIRI_IMPORT_HOST_FIELDS) if ((h as unknown as Record<string, unknown>)[k] !== undefined) rest[k] = (h as unknown as Record<string, unknown>)[k]
+    result.hosts.push({ ...(rest as unknown as Omit<Host, 'id'>), credentialName: credential, enableCredentialName: enableCredential, source: 'kirixterm' })
   })
   if (file.secrets && passphrase) {
     let s: Secrets

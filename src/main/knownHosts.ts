@@ -1,6 +1,6 @@
 import { app } from 'electron'
 import { createHash } from 'node:crypto'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 /** Trust-on-first-use store of SSH host key fingerprints, keyed by "host:port". */
@@ -10,12 +10,30 @@ const file = () => join(app.getPath('userData'), 'known_hosts.json')
 type Entry = string | { fp: string; added?: string }
 const fpOf = (e: Entry | undefined) => (typeof e === 'string' ? e : e?.fp)
 
-function read(): Record<string, Entry> {
+/** A damaged file is kept aside, not treated as "no hosts are known" and then overwritten. */
+function read(path = file()): Record<string, Entry> {
+  let text: string
   try {
-    return JSON.parse(readFileSync(file(), 'utf8'))
-  } catch {
-    return {}
+    text = readFileSync(path, 'utf8')
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return {}
+    throw e
   }
+  try {
+    const v = JSON.parse(text)
+    if (v && typeof v === 'object' && !Array.isArray(v)) return v
+  } catch {
+    /* damaged */
+  }
+  renameSync(path, `${path}.corrupt-${Date.now()}`)
+  return {}
+}
+
+/** Writes through a temp file so a crash never leaves half a file. */
+function write(all: Record<string, Entry>, path = file()) {
+  const tmp = path + '.tmp'
+  writeFileSync(tmp, JSON.stringify(all, null, 2))
+  renameSync(tmp, path)
 }
 
 export function fingerprint(key: Buffer) {
@@ -31,7 +49,7 @@ export function checkHostKey(hostPort: string, key: Buffer): 'match' | 'new' | '
 export function trustHostKey(hostPort: string, key: Buffer) {
   const all = read()
   all[hostPort] = { fp: fingerprint(key), added: new Date().toISOString() }
-  writeFileSync(file(), JSON.stringify(all, null, 2))
+  write(all)
 }
 
 export function listKnownHosts(): { hostPort: string; fingerprint: string; added?: string }[] {
@@ -45,6 +63,6 @@ export function forgetHostKey(hostPort: string): boolean {
   const all = read()
   if (!(hostPort in all)) return false
   delete all[hostPort]
-  writeFileSync(file(), JSON.stringify(all, null, 2))
+  write(all)
   return true
 }

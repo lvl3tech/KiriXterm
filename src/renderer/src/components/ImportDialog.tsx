@@ -1,5 +1,6 @@
 import { CheckCircle2, FileUp, Loader2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { importRisks } from '@shared/importRisk'
 import type { ImportResult, ImportSource } from '@shared/types'
 
 type Source = { source: ImportSource; label: string; available: boolean; path?: string }
@@ -136,6 +137,11 @@ export function ImportDialog({ onClose, onImported }: { onClose: () => void; onI
                     {h.port ? ':' + h.port : ''}
                     {h.group ? ` · ${h.group}` : ''}
                   </span>
+                  {importRisks(h).map((r, k) => (
+                    <span key={k} className="risk-chip" title={r}>
+                      ⚠ {r}
+                    </span>
+                  ))}
                 </label>
               ))}
               {result.skipped.map((s, i) => (

@@ -1,8 +1,9 @@
 import type { WebContents } from 'electron'
 import { randomUUID } from 'node:crypto'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, posix } from 'node:path'
+import { isPpk3, ppk3ToPpk2 } from './ppk'
 import { Client, type ClientChannel, type ConnectConfig, type SFTPWrapper } from 'ssh2'
 import { createConnection } from 'node:net'
 import type { Duplex } from 'node:stream'
@@ -257,6 +258,7 @@ export function openSsh(wc: WebContents, host: Host, login: SshLogin, opts: SshO
         await new Promise<void>((resolve, reject) => {
           c.once('ready', () => resolve())
           c.once('error', (e) => reject(new Error(`Jump host ${hop.name}: ${explainSshError(e.message, !!hop.legacySsh)}`)))
+          cfg.arm(c)
           c.connect({ ...cfg.cfg, sock })
         })
         sock = await new Promise<Duplex>((resolve, reject) =>
@@ -267,6 +269,7 @@ export function openSsh(wc: WebContents, host: Host, login: SshLogin, opts: SshO
       }
       if (closed) return
       emit.status('connecting', `Connecting to ${login.username ? login.username + '@' : ''}${target.host}:${target.port}${route.length > 1 ? ` through ${route.length - 1} jump host${route.length > 2 ? 's' : ''}` : ''}`)
+      final.arm(conn)
       conn.connect({ ...final.cfg, sock })
     } catch (e) {
       finish('error', (e as Error).message)
@@ -274,6 +277,12 @@ export function openSsh(wc: WebContents, host: Host, login: SshLogin, opts: SshO
   })()
   return id
 }
+
+/** A yes/no answer typed at a prompt: y or yes, any case. Anything else, including a bare Enter, is no. */
+export const isYes = (answer: string) => /^(y|yes)$/i.test(answer.trim())
+
+/** How long a login may take once the server has answered: time to type a password or fetch an MFA code. */
+export const AUTH_TIMEOUT_MS = 5 * 60 * 1000
 
 /**
  * Connection settings for one SSH hop: key file, agent, saved or asked password,
@@ -293,14 +302,21 @@ function sshConfig(
     host: hop.host,
     port: hop.port,
     username: login.username,
-    readyTimeout: Math.max(5, opts.timeoutSec) * 1000,
+    // ssh2's readyTimeout runs until login finishes, so it also covers the host-key, password, MFA and
+    // passphrase prompts. Keep it long for the person typing; the connect timeout is applied separately
+    // (see arm below) and only to reaching the server's host key.
+    readyTimeout: AUTH_TIMEOUT_MS,
     keepaliveInterval: opts.keepaliveSec > 0 ? opts.keepaliveSec * 1000 : 0
   }
   if (hop.legacySsh) cfg.algorithms = legacyAlgorithms()
+  let disarm: (() => void) | undefined
   const keyPath = login.keyPath && (hop.auth === 'key' || login.saveTo?.kind === 'credential') ? login.keyPath : undefined
   if (keyPath) {
     try {
-      cfg.privateKey = readFileSync(keyPath.replace(/^~/, homedir()).replace(/%USERPROFILE%/i, homedir()))
+      const keyFile = readFileSync(keyPath.replace(/^~/, homedir()).replace(/%USERPROFILE%/i, homedir()))
+      const keyText = keyFile.toString('latin1')
+      // PuTTY version 3 keys are opened here (ssh2 cannot), using the saved password as the passphrase.
+      cfg.privateKey = isPpk3(keyText) ? Buffer.from(ppk3ToPpk2(keyText, password || undefined)) : keyFile
       if (password) cfg.passphrase = password
     } catch (e) {
       emit.status('error', `Could not read key file ${keyPath}: ${(e as Error).message}`)
@@ -313,6 +329,7 @@ function sshConfig(
   // Verify the server's host key (trust on first use, warn loudly if it changed).
   const hostPort = `${hop.host}:${hop.port}`
   cfg.hostVerifier = ((key: Buffer, verify: (ok: boolean) => void) => {
+    disarm?.() // the server answered; from here the person's typing speed is not the network's fault
     const fp = fingerprint(key)
     if (hop.hostKeyFingerprint) {
       const ok = fp === hop.hostKeyFingerprint
@@ -323,10 +340,10 @@ function sshConfig(
     if (state === 'match') return verify(true)
     const msg =
       state === 'new'
-        ? `${label}The authenticity of host '${hostPort}' can't be established.\r\nKey fingerprint is ${fp}.\r\nTrust this host? (yes/no): `
-        : `${label}WARNING: THE HOST KEY FOR '${hostPort}' HAS CHANGED.\r\nNew fingerprint is ${fp}. This could be an attack.\r\nType 'yes' to trust the new key anyway: `
+        ? `${label}The authenticity of host '${hostPort}' can't be established.\r\nKey fingerprint is ${fp}.\r\nTrust this host? (y/n): `
+        : `${label}WARNING: THE HOST KEY FOR '${hostPort}' HAS CHANGED.\r\nNew fingerprint is ${fp}. This could be an attack.\r\nTrust the new key anyway? (y/n): `
     ask(msg, true).then((a) => {
-      const ok = a.trim().toLowerCase() === 'yes'
+      const ok = isYes(a)
       if (ok) trustHostKey(hostPort, key)
       verify(ok)
     })
@@ -382,7 +399,17 @@ function sshConfig(
     return next(false)
   }) as unknown as ConnectConfig['authHandler']
 
-  return { cfg, typed: () => ({ password: typedPassword, triedSaved }) }
+  /** Starts the connect timeout on a client: it fails if the server never gets as far as its host key. */
+  const arm = (client: Client) => {
+    const t = setTimeout(
+      () => client.emit('error', new Error('Timed out while waiting for the server to answer (connection timeout).')),
+      Math.max(5, opts.timeoutSec) * 1000
+    )
+    disarm = () => clearTimeout(t)
+    client.once('error', disarm)
+    client.once('close', disarm)
+  }
+  return { cfg, arm, typed: () => ({ password: typedPassword, triedSaved }) }
 }
 
 /**
@@ -668,28 +695,77 @@ async function sftpOf(id: string) {
 const p = <T>(fn: (cb: (err: Error | null | undefined, v: T) => void) => void) =>
   new Promise<T>((res, rej) => fn((e, v) => (e ? rej(e) : res(v))))
 
+type SftpLike = Pick<SFTPWrapper, 'realpath' | 'readdir' | 'stat' | 'fastPut' | 'fastGet' | 'mkdir'>
+
+/** Lists a folder. A symbolic link is shown as a folder when what it points to is a folder. */
+export async function listRemote(sftp: SftpLike, dir: string): Promise<{ path: string; entries: RemoteEntry[] }> {
+  const path = await p<string>((cb) => sftp.realpath(dir || '.', cb))
+  const list = await p<{ filename: string; longname?: string; attrs: { size: number; mtime: number; isDirectory(): boolean; isSymbolicLink?(): boolean } }[]>((cb) =>
+    sftp.readdir(path, cb as never)
+  )
+  const entries = await Promise.all(
+    list
+      .filter((e) => e.filename !== '.' && e.filename !== '..')
+      .map(async (e) => {
+        let isDir = e.attrs.isDirectory()
+        const isLink = !!e.attrs.isSymbolicLink?.() || /^l/.test(e.longname ?? '')
+        if (isLink) {
+          // stat follows the link; a broken link stays a file.
+          isDir = await p<{ isDirectory(): boolean }>((cb) => sftp.stat(posix.join(path, e.filename), cb as never)).then(
+            (st) => st.isDirectory(),
+            () => false
+          )
+        }
+        return { name: e.filename, isDir, size: e.attrs.size, mtime: e.attrs.mtime }
+      })
+  )
+  entries.sort((a, b) => (a.isDir === b.isDir ? a.name.localeCompare(b.name) : a.isDir ? -1 : 1))
+  return { path, entries }
+}
+
+export type ConflictChoice = 'replace' | 'skip' | 'cancel'
+
+/**
+ * Uploads files, asking first when a file with the same name is already on the server. Folders are
+ * not supported yet and are reported instead of failing half way. Returns how many files were sent.
+ */
+export async function uploadFiles(
+  sftp: SftpLike,
+  localPaths: string[],
+  remoteDir: string,
+  onConflict: (names: string[]) => Promise<ConflictChoice>,
+  isLocalDir: (path: string) => boolean = (x) => statSync(x).isDirectory()
+): Promise<number> {
+  const folders = localPaths.filter(isLocalDir)
+  let files = localPaths.filter((f) => !folders.includes(f))
+  const exists = async (f: string) =>
+    p<unknown>((cb) => sftp.stat(posix.join(remoteDir, basename(f)), cb as never)).then(
+      () => true,
+      () => false
+    )
+  const taken: string[] = []
+  for (const f of files) if (await exists(f)) taken.push(f)
+  if (taken.length) {
+    const choice = await onConflict(taken.map((f) => basename(f)))
+    if (choice === 'cancel') return 0
+    if (choice === 'skip') files = files.filter((f) => !taken.includes(f))
+  }
+  for (const f of files) await p<void>((cb) => sftp.fastPut(f, posix.join(remoteDir, basename(f)), (e) => cb(e, undefined)))
+  if (folders.length)
+    throw new Error(`Uploaded ${files.length} file(s). Folders can't be uploaded yet: ${folders.map((f) => basename(f)).join(', ')}.`)
+  return files.length
+}
+
 export const sftpOps = {
   async list(id: string, dir: string): Promise<{ path: string; entries: RemoteEntry[] }> {
-    const sftp = await sftpOf(id)
-    const path = await p<string>((cb) => sftp.realpath(dir || '.', cb))
-    const list = await p<{ filename: string; attrs: { size: number; mtime: number; isDirectory(): boolean } }[]>((cb) =>
-      sftp.readdir(path, cb as never)
-    )
-    const entries = list
-      .filter((e) => e.filename !== '.' && e.filename !== '..')
-      .map((e) => ({ name: e.filename, isDir: e.attrs.isDirectory(), size: e.attrs.size, mtime: e.attrs.mtime }))
-      .sort((a, b) => (a.isDir === b.isDir ? a.name.localeCompare(b.name) : a.isDir ? -1 : 1))
-    return { path, entries }
+    return listRemote(await sftpOf(id), dir)
   },
   async download(id: string, remotePath: string, localPath: string) {
     const sftp = await sftpOf(id)
     await p<void>((cb) => sftp.fastGet(remotePath, localPath, (e) => cb(e, undefined)))
   },
-  async upload(id: string, localPaths: string[], remoteDir: string) {
-    const sftp = await sftpOf(id)
-    for (const lp of localPaths) {
-      await p<void>((cb) => sftp.fastPut(lp, posix.join(remoteDir, basename(lp)), (e) => cb(e, undefined)))
-    }
+  async upload(id: string, localPaths: string[], remoteDir: string, onConflict: (names: string[]) => Promise<ConflictChoice>) {
+    return uploadFiles(await sftpOf(id), localPaths, remoteDir, onConflict)
   },
   async mkdir(id: string, remotePath: string) {
     const sftp = await sftpOf(id)
