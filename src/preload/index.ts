@@ -121,7 +121,8 @@ const api: KiriApi = {
   updates: {
     check: () => ipcRenderer.invoke('updates:check'),
     last: () => ipcRenderer.invoke('updates:last'),
-    onAvailable: (cb) => on('app:update', cb)
+    onAvailable: (cb) => on('app:update', cb),
+    install: () => ipcRenderer.invoke('updates:install')
   },
   window: {
     minimize: () => ipcRenderer.send('window:minimize'),

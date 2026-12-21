@@ -152,3 +152,13 @@ Data lives in `%APPDATA%\KiriXshell\kirixshell.json` (or the old `%APPDATA%\Kiri
 - **Terminal look**: font weight, letter spacing, background opacity, padding, minimum contrast, scroll speed and smoothness, word separators. Every setting is also in the raw JSON editor.
 - **Profiles** (Settings > Profiles & extensions): PowerShell 7, Windows PowerShell, Command Prompt, every WSL distro, Git Bash and Azure CLI are found automatically. Azure Cloud Shell opens in your browser. Add your own with a folder and environment variables.
 - **Extension packs**: `.json` files in the `extensions` folder of the data folder add color schemes and profiles. They hold settings only, never code.
+
+## Updates and releases
+
+Installed copies of KiriXshell check GitHub Releases once a day, download a newer installer in the background (the file is checked against the SHA-512 in `latest.yml`) and offer "Restart to update". It also installs when you next quit.
+
+To ship a version: bump `version` in `package.json`, merge, then push a tag with the same number (`git tag v0.9.0 && git push origin v0.9.0`). CI builds the x64 and arm64 installers and publishes the release with `latest.yml`, `SHA256SUMS.txt` and a build attestation (`gh attestation verify <file> --repo lvl3tech/KiriXterm`). The installer is not code-signed yet, so Windows SmartScreen may warn on first install.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
