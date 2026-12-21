@@ -1,0 +1,5 @@
+version: 2
+secret:
+  ignored_paths:
+    # Throwaway keys made with puttygen for the .ppk v3 tests. They protect nothing.
+    - test/fixtures/**
