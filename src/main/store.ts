@@ -1,7 +1,8 @@
 import { app, safeStorage } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
+import { listBackups, readBackup } from './backup'
 import { DEFAULT_SETTINGS, type Credential, type Folder, type Host, type Settings, type TrashEntry } from '@shared/types'
 import { addArubaSnippets, ARUBA_SNIPPET_LIBRARY_VERSION } from '@shared/arubaSnippets'
 import * as lib from './library'
@@ -38,14 +39,60 @@ function empty(): StoreFile {
   }
 }
 
+/** Set when the data file was damaged at startup; the app tells the person once. */
+let loadProblem: string | undefined
+
+/**
+ * Reads the data file. A missing file is a fresh start. A file that cannot be parsed is moved aside
+ * (never overwritten) and the newest valid backup is used instead, so a bad file can never be
+ * replaced by an empty library on the next save. Other read errors (locked, no permission) throw.
+ */
+export function readDataFile(path = file(), backupDir = join(dirname(path), 'backups')): Partial<StoreFile> | undefined {
+  let text: string
+  try {
+    text = readFileSync(path, 'utf8')
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+    throw new Error(`Could not read ${path}: ${(e as Error).message}. Nothing was changed.`)
+  }
+  try {
+    const parsed = JSON.parse(text)
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed
+  } catch {
+    /* fall through to recovery */
+  }
+  const aside = `${path}.corrupt-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}`
+  renameSync(path, aside)
+  let from: string | undefined
+  let recovered: Partial<StoreFile> | undefined
+  if (existsSync(backupDir)) {
+    for (const b of listBackups(dirname(backupDir))) {
+      try {
+        readBackup(b.file)
+        recovered = JSON.parse(readFileSync(b.file, 'utf8'))
+        from = b.name
+        break
+      } catch {
+        /* try the next one */
+      }
+    }
+  }
+  loadProblem =
+    `The data file could not be read, so it was kept as ${basename(aside)} and not overwritten. ` +
+    (from ? `Your hosts were restored from the backup ${from}.` : 'No usable backup was found, so KiriXshell started empty.')
+  return recovered
+}
+
+/** The one-time message about a damaged data file, if there was one. */
+export const takeLoadProblem = () => {
+  const p = loadProblem
+  loadProblem = undefined
+  return p
+}
+
 function load(): StoreFile {
   if (cache) return cache
-  let raw: Partial<StoreFile> | undefined
-  try {
-    raw = JSON.parse(readFileSync(file(), 'utf8'))
-  } catch {
-    raw = undefined
-  }
+  const raw = readDataFile()
   const needsArubaSnippets = !!raw && (raw.arubaSnippetLibraryVersion ?? 0) < ARUBA_SNIPPET_LIBRARY_VERSION
   const settings = { ...DEFAULT_SETTINGS, ...raw?.settings }
   if (needsArubaSnippets && Array.isArray(raw?.settings?.snippets)) settings.snippets = addArubaSnippets(raw.settings.snippets)

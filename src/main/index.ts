@@ -1,4 +1,5 @@
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell, type IpcMainInvokeEvent } from 'electron'
+import { OPEN_WHILE_LOCKED } from './lockPolicy'
 import { existsSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Credential, ExportFormat, ExportScope, Folder, Handoff, Host, ImportSource, LocalTunnel, SaveOffer, Settings } from '@shared/types'
@@ -16,7 +17,7 @@ import { detectShells } from './shells'
 import { loadPacks } from './extensions'
 import { chooseUserDataDir } from './dataDir'
 import type { BulkRequest } from '@shared/bulk'
-import { store } from './store'
+import { store, takeLoadProblem } from './store'
 import { folderPath } from './library'
 import { expandPath, logFilePath } from './sessionLog'
 import { homedir, release as osRelease } from 'node:os'
@@ -176,39 +177,47 @@ async function withAutoLog(host: Host, open: Promise<string> | string): Promise<
   return id
 }
 
+/** ipcMain.handle with one app-lock check in front of every handler that is not in OPEN_WHILE_LOCKED. */
+function handle(channel: string, fn: (e: IpcMainInvokeEvent, ...args: never[]) => unknown) {
+  ipcMain.handle(channel, (e, ...args) => {
+    if (!OPEN_WHILE_LOCKED.has(channel)) lock.guard()
+    return (fn as (e: IpcMainInvokeEvent, ...a: unknown[]) => unknown)(e, ...args)
+  })
+}
+
 function registerIpc() {
-  ipcMain.handle('hosts:list', () => store.listHosts())
-  ipcMain.handle('hosts:save', (_e, h: Host, pw?: string) => store.saveHost(h, pw))
-  ipcMain.handle('hosts:remove', (_e, id: string) => store.removeHost(id))
-  ipcMain.handle('hosts:move', (_e, id: string, folderId?: string, beforeId?: string) => store.moveHost(id, folderId, beforeId))
-  ipcMain.handle('hosts:effective', (_e, id: string) => {
+  handle('hosts:list', () => store.listHosts())
+  handle('hosts:save', (_e, h: Host, pw?: string) => store.saveHost(h, pw))
+  handle('hosts:remove', (_e, id: string) => store.removeHost(id))
+  handle('hosts:move', (_e, id: string, folderId?: string, beforeId?: string) => store.moveHost(id, folderId, beforeId))
+  handle('hosts:effective', (_e, id: string) => {
     const h = store.getHost(id)
     if (!h) throw new Error('Host not found')
     return store.effectiveOptions(h)
   })
-  ipcMain.handle('serial:ports', () => listSerialPorts())
+  handle('serial:ports', () => listSerialPorts())
 
-  ipcMain.handle('folders:list', () => store.listFolders())
-  ipcMain.handle('folders:save', (_e, f: Folder) => store.saveFolder(f))
-  ipcMain.handle('folders:stats', (_e, id: string) => store.folderStats(id))
-  ipcMain.handle('folders:remove', (_e, id: string, mode: 'moveUp' | 'all') => store.removeFolder(id, mode === 'all' ? 'all' : 'moveUp'))
-  ipcMain.handle('folders:move', (_e, id: string, parentId?: string, beforeId?: string) => store.moveFolder(id, parentId, beforeId))
+  handle('folders:list', () => store.listFolders())
+  handle('folders:save', (_e, f: Folder) => store.saveFolder(f))
+  handle('folders:stats', (_e, id: string) => store.folderStats(id))
+  handle('folders:remove', (_e, id: string, mode: 'moveUp' | 'all') => store.removeFolder(id, mode === 'all' ? 'all' : 'moveUp'))
+  handle('folders:move', (_e, id: string, parentId?: string, beforeId?: string) => store.moveFolder(id, parentId, beforeId))
 
-  ipcMain.handle('bulk:apply', (_e, req: BulkRequest) => store.applyBulk(req))
-  ipcMain.handle('bulk:impact', (_e, req: BulkRequest) => store.bulkImpact(req))
-  ipcMain.handle('bulk:remove', (_e, hostIds: string[], folderIds: string[]) => store.removeBulk(hostIds, folderIds))
+  handle('bulk:apply', (_e, req: BulkRequest) => store.applyBulk(req))
+  handle('bulk:impact', (_e, req: BulkRequest) => store.bulkImpact(req))
+  handle('bulk:remove', (_e, hostIds: string[], folderIds: string[]) => store.removeBulk(hostIds, folderIds))
 
-  ipcMain.handle('credentials:list', () => store.listCredentials())
-  ipcMain.handle('credentials:save', (_e, c: Credential, secret?: string) => store.saveCredential(c, secret))
-  ipcMain.handle('credentials:usage', (_e, id: string) => store.credentialUsage(id))
-  ipcMain.handle('credentials:remove', (_e, id: string) => store.removeCredential(id))
+  handle('credentials:list', () => store.listCredentials())
+  handle('credentials:save', (_e, c: Credential, secret?: string) => store.saveCredential(c, secret))
+  handle('credentials:usage', (_e, id: string) => store.credentialUsage(id))
+  handle('credentials:remove', (_e, id: string) => store.removeCredential(id))
 
-  ipcMain.handle('trash:list', () => store.listTrash())
-  ipcMain.handle('trash:restore', (_e, id: string) => store.restore(id))
-  ipcMain.handle('trash:purge', (_e, id?: string) => store.purge(id))
+  handle('trash:list', () => store.listTrash())
+  handle('trash:restore', (_e, id: string) => store.restore(id))
+  handle('trash:purge', (_e, id?: string) => store.purge(id))
 
-  ipcMain.handle('import:detect', () => detectSources())
-  ipcMain.handle('import:run', (_e, src: ImportSource, file?: string, passphrase?: string) => {
+  handle('import:detect', () => detectSources())
+  handle('import:run', (_e, src: ImportSource, file?: string, passphrase?: string) => {
     clearPendingImport()
     if (src !== 'kirixterm') return runImport(src, file)
     if (!file) throw new Error('Pick a .kirixshell file.')
@@ -217,7 +226,7 @@ function registerIpc() {
     pendingImport = { extras, timer: setTimeout(clearPendingImport, 10 * 60 * 1000) }
     return result
   })
-  ipcMain.handle('import:commit', (_e, hosts: Omit<Host, 'id'>[], indexes?: number[]) => {
+  handle('import:commit', (_e, hosts: Omit<Host, 'id'>[], indexes?: number[]) => {
     const x = pendingImport?.extras
     clearPendingImport()
     if (!x || !indexes || indexes.length !== hosts.length) return store.addMany(hosts)
@@ -234,7 +243,7 @@ function registerIpc() {
     if (scope?.kind === 'host' || scope?.kind === 'folder') return { kind: scope.kind, id: String(scope.id) }
     return { kind: 'all' }
   }
-  ipcMain.handle('export:preview', (_e, scope: ExportScope) => {
+  handle('export:preview', (_e, scope: ExportScope) => {
     const view = store.exportView()
     const picked = pickScope(view, scopeOk(scope))
     const withPasswords = picked.hosts.filter(
@@ -242,7 +251,7 @@ function registerIpc() {
     ).length
     return { label: picked.label, hosts: picked.hosts.length, withPasswords }
   })
-  ipcMain.handle('export:run', async (e, scope: ExportScope, format: ExportFormat, passphrase?: string) => {
+  handle('export:run', async (e, scope: ExportScope, format: ExportFormat, passphrase?: string) => {
     if (!(format in EXPORT_EXT)) throw new Error('Unknown format')
     if (passphrase !== undefined && passphrase.length < 8) throw new Error('Use a passphrase of at least 8 characters.')
     const view = store.exportView()
@@ -273,7 +282,7 @@ function registerIpc() {
   ipcMain.on('export:reveal', (_e, path: string) => {
     if (typeof path === 'string' && existsSync(path)) shell.showItemInFolder(path)
   })
-  ipcMain.handle('import:pickFile', async () => {
+  handle('import:pickFile', async () => {
     const r = await dialog.showOpenDialog(win!, {
       properties: ['openFile'],
       filters: [
@@ -284,7 +293,7 @@ function registerIpc() {
     return r.canceled ? undefined : r.filePaths[0]
   })
 
-  ipcMain.handle('session:open', async (e, hostId: string, cols: number, rows: number) => {
+  handle('session:open', async (e, hostId: string, cols: number, rows: number) => {
     lock.guard()
     const host = store.getHost(hostId)
     if (!host) throw new Error('Host not found')
@@ -366,7 +375,7 @@ function registerIpc() {
     startLoginScript(sid, host)
     return sid
   })
-  ipcMain.handle('session:answerSave', (_e, sid: string, choice: 'save' | 'later' | 'never'): string | undefined => {
+  handle('session:answerSave', (_e, sid: string, choice: 'save' | 'later' | 'never'): string | undefined => {
     const p = pendingSaves.get(sid)
     dropPending(sid)
     if (!p) return
@@ -387,31 +396,31 @@ function registerIpc() {
       return (e as Error).message
     }
   })
-  ipcMain.handle('session:openLocal', (e, profileId: string, cols: number, rows: number) => {
+  handle('session:openLocal', (e, profileId: string, cols: number, rows: number) => {
     const all = allShells()
     const p = all.find((s) => s.id === profileId) ?? all[0]
     if (p.url) throw new Error('This profile opens in the browser.')
     return openLocal(e.sender, p, cols, rows)
   })
-  ipcMain.on('session:write', (_e, id: string, d: string) => sessionOps.write(id, d))
+  ipcMain.on('session:write', (_e, id: string, d: string) => !lock.locked && sessionOps.write(id, d))
   ipcMain.on('session:resize', (_e, id: string, c: number, r: number) => sessionOps.resize(id, c, r))
   ipcMain.on('session:close', (_e, id: string) => {
     dropPending(id)
     sessionOps.close(id)
   })
-  ipcMain.on('session:answer', (_e, id: string, t: string) => sessionOps.answer(id, t))
-  ipcMain.handle('session:sendEnable', (e, id: string): string | undefined => {
+  ipcMain.on('session:answer', (_e, id: string, t: string) => !lock.locked && sessionOps.answer(id, t))
+  handle('session:sendEnable', (e, id: string): string | undefined => {
     if (lock.locked) return 'KiriXshell is locked.'
     if (sessionOps.ownerOf(id) !== e.sender) return 'That tab is not in this window.'
     return typeEnable(id)
   })
-  ipcMain.handle('session:setLogging', (e, id: string, on: boolean, title?: string) => {
+  handle('session:setLogging', (e, id: string, on: boolean, title?: string) => {
     if (sessionOps.ownerOf(id) !== e.sender) throw new Error('That tab is not in this window.')
     if (!on) return sessionOps.stopLog(id)
     const hostId = sessionOps.hostOf(id)
     return startLog(id, hostId ? store.getHost(hostId) : undefined, typeof title === 'string' ? title.slice(0, 80) : undefined)
   })
-  ipcMain.handle('session:logState', (_e, id: string) => sessionOps.logPath(id))
+  handle('session:logState', (_e, id: string) => sessionOps.logPath(id))
   ipcMain.on('session:showLog', (_e, path?: string) => {
     // Only reveal log files; the window can't use this to open anything else.
     if (typeof path === 'string' && /\.log$/i.test(path) && existsSync(path)) shell.showItemInFolder(path)
@@ -425,7 +434,7 @@ function registerIpc() {
       }
     }
   })
-  ipcMain.handle('session:sendText', async (e, id: string, text: string) => {
+  handle('session:sendText', async (e, id: string, text: string) => {
     if (sessionOps.ownerOf(id) !== e.sender) throw new Error('That tab is not in this window.')
     if (typeof text !== 'string') return
     const hostId = sessionOps.hostOf(id)
@@ -436,12 +445,12 @@ function registerIpc() {
     if (!lineMs && !charMs) sessionOps.write(id, text)
     else await sendPaced(id, text, lineMs, charMs)
   })
-  ipcMain.handle('session:sendBreak', (e, id: string) => {
+  handle('session:sendBreak', (e, id: string) => {
     if (sessionOps.ownerOf(id) !== e.sender) throw new Error('That tab is not in this window.')
     return sessionOps.sendBreak(id)
   })
-  ipcMain.handle('knownHosts:list', () => listKnownHosts())
-  ipcMain.handle('knownHosts:remove', (_e, hostPort: string) => forgetHostKey(String(hostPort)))
+  handle('knownHosts:list', () => listKnownHosts())
+  handle('knownHosts:remove', (_e, hostPort: string) => forgetHostKey(String(hostPort)))
 }
 
 /** Types a host's enable password into its session. The window never sees it. */
@@ -479,43 +488,55 @@ function startLoginScript(id: string, host: Host) {
 }
 
 function registerIpcRest() {
-  ipcMain.handle('tunnels:list', (e, id: string) => {
+  handle('tunnels:list', (e, id: string) => {
     lock.guard()
     return tunnelsFor(e.sender, id).list()
   })
-  ipcMain.handle('tunnels:open', (e, id: string, spec: LocalTunnel) => {
+  handle('tunnels:open', (e, id: string, spec: LocalTunnel) => {
     lock.guard()
     return tunnelsFor(e.sender, id).open(spec)
   })
-  ipcMain.handle('tunnels:close', (e, id: string, port: number) => {
+  handle('tunnels:close', (e, id: string, port: number) => {
     lock.guard()
     tunnelsFor(e.sender, id).close(port)
   })
 
-  ipcMain.handle('sftp:list', (_e, id: string, dir: string) => sftpOps.list(id, dir))
-  ipcMain.handle('sftp:mkdir', (_e, id: string, path: string) => sftpOps.mkdir(id, path))
-  ipcMain.handle('sftp:download', async (e, id: string, remotePath: string) => {
+  handle('sftp:list', (_e, id: string, dir: string) => sftpOps.list(id, dir))
+  handle('sftp:mkdir', (_e, id: string, path: string) => sftpOps.mkdir(id, path))
+  handle('sftp:download', async (e, id: string, remotePath: string) => {
     const r = await dialog.showSaveDialog(BrowserWindow.fromWebContents(e.sender) ?? win!, { defaultPath: baseName(remotePath) })
     if (r.canceled || !r.filePath) return false
     await sftpOps.download(id, remotePath, r.filePath)
     return true
   })
-  ipcMain.handle('sftp:upload', async (e, id: string, remoteDir: string, paths?: string[]) => {
+  handle('sftp:upload', async (e, id: string, remoteDir: string, paths?: string[]) => {
     let files = paths
     if (!files?.length) {
       const r = await dialog.showOpenDialog(BrowserWindow.fromWebContents(e.sender) ?? win!, { properties: ['openFile', 'multiSelections'] })
       if (r.canceled) return 0
       files = r.filePaths
     }
-    await sftpOps.upload(id, files, remoteDir)
-    return files.length
+    const parent = BrowserWindow.fromWebContents(e.sender) ?? win!
+    return sftpOps.upload(id, files, remoteDir, async (names) => {
+      const list = names.length > 5 ? `${names.slice(0, 5).join(', ')} and ${names.length - 5} more` : names.join(', ')
+      const r = await dialog.showMessageBox(parent, {
+        type: 'warning',
+        title: 'Replace files?',
+        message: names.length === 1 ? `${names[0]} already exists on the server.` : `${names.length} files already exist on the server.`,
+        detail: `${list}\n\nReplacing overwrites the server's copy.`,
+        buttons: ['Replace', 'Skip these', 'Cancel'],
+        defaultId: 2,
+        cancelId: 2
+      })
+      return (['replace', 'skip', 'cancel'] as const)[r.response]
+    })
   })
 
-  ipcMain.handle('shells:list', () => allShells())
-  ipcMain.handle('extensions:list', () => ({ dir: extensionsDir(), packs: loadPacks(extensionsDir()) }))
-  ipcMain.handle('extensions:open', () => shell.openPath(extensionsDir()))
-  ipcMain.handle('settings:get', () => store.getSettings())
-  ipcMain.handle('settings:set', async (e, s: Partial<Settings>) => {
+  handle('shells:list', () => allShells())
+  handle('extensions:list', () => ({ dir: extensionsDir(), packs: loadPacks(extensionsDir()) }))
+  handle('extensions:open', () => shell.openPath(extensionsDir()))
+  handle('settings:get', () => store.getSettings())
+  handle('settings:set', async (e, s: Partial<Settings>) => {
     lock.guard()
     if (s.idleLockMinutes || s.lockWithWindows) {
       const hello = await lock.available()
@@ -531,7 +552,7 @@ function registerIpcRest() {
   ipcMain.on('app:openExternal', (_e, url: string) => {
     if (/^https:\/\//.test(url)) shell.openExternal(url)
   })
-  ipcMain.handle('app:saveTranscript', async (event, title: string, text: string) => {
+  handle('app:saveTranscript', async (event, title: string, text: string) => {
     lock.guard()
     const parent = BrowserWindow.fromWebContents(event.sender)
     if (!parent || typeof title !== 'string' || typeof text !== 'string' || Buffer.byteLength(text) > 16 * 1024 * 1024) {
@@ -541,18 +562,18 @@ function registerIpcRest() {
     const result = await dialog.showSaveDialog(parent, { defaultPath: name + '.log' })
     if (!result.canceled && result.filePath) writeFileSync(result.filePath, text, 'utf8')
   })
-  ipcMain.handle('app:version', () => app.getVersion())
+  handle('app:version', () => app.getVersion())
 
   // App lock
-  ipcMain.handle('lock:state', () => lock.locked)
-  ipcMain.handle('lock:now', () => lock.lockNow())
-  ipcMain.handle('lock:unlock', () => lock.unlock())
-  ipcMain.handle('lock:available', () => lock.available())
+  handle('lock:state', () => lock.locked)
+  handle('lock:now', () => lock.lockNow())
+  handle('lock:unlock', () => lock.unlock())
+  handle('lock:available', () => lock.available())
 
   // Backups
-  ipcMain.handle('backup:list', () => listBackups(store.dataDir()))
-  ipcMain.handle('backup:now', () => backupNow(store.filePath(), store.dataDir()))
-  ipcMain.handle('backup:saveAs', async (e) => {
+  handle('backup:list', () => listBackups(store.dataDir()))
+  handle('backup:now', () => backupNow(store.filePath(), store.dataDir()))
+  handle('backup:saveAs', async (e) => {
     const w = BrowserWindow.fromWebContents(e.sender) ?? undefined
     const r = await dialog.showSaveDialog(w!, {
       title: 'Save a backup of KiriXshell',
@@ -561,14 +582,14 @@ function registerIpcRest() {
     })
     return r.canceled || !r.filePath ? undefined : backupNow(store.filePath(), store.dataDir(), r.filePath)
   })
-  ipcMain.handle('backup:pick', async (e) => {
+  handle('backup:pick', async (e) => {
     const w = BrowserWindow.fromWebContents(e.sender) ?? undefined
     const r = await dialog.showOpenDialog(w!, { title: 'Restore KiriXshell from a backup', defaultPath: store.dataDir(), filters: [{ name: 'KiriXshell backup', extensions: ['json'] }], properties: ['openFile'] })
     if (r.canceled || !r.filePaths[0]) return undefined
     return { file: r.filePaths[0], ...readBackup(r.filePaths[0]) }
   })
-  ipcMain.handle('backup:inspect', (_e, file: string) => readBackup(String(file)))
-  ipcMain.handle('backup:restore', (_e, file: string) => {
+  handle('backup:inspect', (_e, file: string) => readBackup(String(file)))
+  handle('backup:restore', (_e, file: string) => {
     lock.guard()
     const safety = restoreBackup(String(file), store.filePath(), store.dataDir())
     store.reload()
@@ -576,13 +597,13 @@ function registerIpcRest() {
     lock.apply()
     return safety
   })
-  ipcMain.handle('backup:reveal', (_e, file?: string) => (file ? shell.showItemInFolder(String(file)) : shell.openPath(store.dataDir())))
+  handle('backup:reveal', (_e, file?: string) => (file ? shell.showItemInFolder(String(file)) : shell.openPath(store.dataDir())))
 
   // Updates
-  ipcMain.handle('updates:check', () => runUpdateCheck(true))
-  ipcMain.handle('updates:last', () => lastUpdate)
+  handle('updates:check', () => runUpdateCheck(true))
+  handle('updates:last', () => lastUpdate)
 
-  ipcMain.handle('app:systemInfo', () => ({
+  handle('app:systemInfo', () => ({
     version: app.getVersion(),
     os: osRelease(),
     arch: process.arch,
@@ -608,7 +629,7 @@ function registerIpcRest() {
     if (!['host', 'local'].includes(h.kind)) throw new Error('Bad tab kind')
     return { sessionId: h.sessionId, title: String(h.title).slice(0, 200), kind: h.kind, target: String(h.target), snapshot: String(h.snapshot ?? '') }
   }
-  ipcMain.handle('window:detach', (e, h: Handoff, at?: { x: number; y: number }) => {
+  handle('window:detach', (e, h: Handoff, at?: { x: number; y: number }) => {
     const clean = checkHandoff(h)
     if (sessionOps.ownerOf(clean.sessionId) !== e.sender) throw new Error('That tab is not in this window.')
     sessionOps.release(clean.sessionId)
@@ -617,7 +638,7 @@ function registerIpcRest() {
     const okAt = at && Number.isFinite(at.x) && Number.isFinite(at.y) ? at : undefined
     createWindow({ token, at: okAt })
   })
-  ipcMain.handle('window:reattach', (e, h: Handoff) => {
+  handle('window:reattach', (e, h: Handoff) => {
     const clean = checkHandoff(h)
     if (sessionOps.ownerOf(clean.sessionId) !== e.sender) throw new Error('That tab is not in this window.')
     if (!win) throw new Error('The main window is closed.')
@@ -629,13 +650,13 @@ function registerIpcRest() {
     if (win.isMinimized()) win.restore()
     win.focus()
   })
-  ipcMain.handle('window:handoffInfo', (_e, token: string) => {
+  handle('window:handoffInfo', (_e, token: string) => {
     const h = handoffs.get(token)
     if (!h) return undefined
     const { snapshot: _s, sessionId: _id, ...info } = h
     return info
   })
-  ipcMain.handle('session:adopt', (e, token: string) => {
+  handle('session:adopt', (e, token: string) => {
     const h = handoffs.get(token)
     handoffs.delete(token)
     if (!h) throw new Error('This tab was already opened somewhere else.')
@@ -678,6 +699,8 @@ app.whenReady().then(() => {
   setInterval(backupTick, 6 * 60 * 60 * 1000)
   setTimeout(() => void runUpdateCheck(), 15_000)
   setInterval(() => void runUpdateCheck(), 24 * 60 * 60 * 1000)
+  const dataProblem = takeLoadProblem()
+  if (dataProblem) win?.webContents.once('did-finish-load', () => win?.webContents.send('app:notice', dataProblem))
   const problem = desktop.apply(store.getSettings())
   if (problem) win?.webContents.once('did-finish-load', () => win?.webContents.send('app:notice', problem))
   app.on('activate', () => (BrowserWindow.getAllWindows().length === 0 ? createWindow() : desktop.show()))

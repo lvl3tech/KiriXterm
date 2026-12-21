@@ -56,8 +56,8 @@ acme-vnc=#128#5%203.0.113.12%5900%%-1%0%0%0%#MobaFont#0# #-1
     expect(db).toMatchObject({ protocol: 'ssh', host: 'db01.internal', port: 22, username: 'postgres', auth: 'key' })
     expect(db.keyPath).toContain('db.ppk')
     expect(r.hosts.find((h) => h.name === 'acme-web')).toMatchObject({ group: 'Clients / Acme', port: 2222, username: 'ubuntu' })
-    expect(r.hosts.find((h) => h.name === 'acme-rdp')).toMatchObject({ protocol: 'rdp', port: 3389 })
-    expect(r.skipped.map((s) => s.name)).toEqual(['acme-vnc'])
+    expect(r.hosts.find((h) => h.name === 'acme-rdp')).toBeUndefined() // RDP cannot be opened, so it is skipped with a reason
+    expect(r.skipped.map((s) => s.name)).toEqual(['acme-rdp', 'acme-vnc'])
   })
 })
 
