@@ -45,7 +45,7 @@ export function LockScreen() {
   )
 }
 
-/** A quiet note when a newer release is out. Nothing is downloaded until the user asks. */
+/** A quiet note when a newer release is out. The installed app fetches it in the background; the person picks when to restart. */
 export function UpdateNotice() {
   const [u, setU] = useState<UpdateInfo>()
   const [hidden, setHidden] = useState(() => localStorage.getItem('update.skip') ?? '')
@@ -63,9 +63,14 @@ export function UpdateNotice() {
       <Download size={14} />
       <span className="grow">
         KiriXshell {u.latest.version}
-        {u.latest.prerelease ? ' (beta)' : ''} is out. You have {u.current}.
+        {u.latest.prerelease ? ' (beta)' : ''} is {u.ready ? 'ready to install' : 'out'}. You have {u.current}.
       </span>
-      <button className="btn small primary" onClick={() => (window.kiri.app.openExternal(u.latest!.url), later())}>
+      {u.ready && (
+        <button className="btn small primary" onClick={() => window.kiri.updates.install()}>
+          Restart to update
+        </button>
+      )}
+      <button className={'btn small' + (u.ready ? '' : ' primary')} onClick={() => (window.kiri.app.openExternal(u.latest!.url), later())}>
         See what’s new
       </button>
       <button className="btn small" onClick={later}>
