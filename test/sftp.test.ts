@@ -67,3 +67,9 @@ describe('SFTP upload (M2)', () => {
     expect(uploaded).toEqual(['/srv/a.txt'])
   })
 })
+
+import { isYes } from '../src/main/sessions'
+describe('yes/no prompts', () => {
+  it.each(['y', 'Y', 'yes', 'YES', ' y '])('%j means yes', (a) => expect(isYes(a)).toBe(true))
+  it.each(['', 'n', 'N', 'no', 'yep', 'ye'])('%j means no', (a) => expect(isYes(a)).toBe(false))
+})

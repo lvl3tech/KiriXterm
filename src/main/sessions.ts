@@ -278,6 +278,9 @@ export function openSsh(wc: WebContents, host: Host, login: SshLogin, opts: SshO
   return id
 }
 
+/** A yes/no answer typed at a prompt: y or yes, any case. Anything else, including a bare Enter, is no. */
+export const isYes = (answer: string) => /^(y|yes)$/i.test(answer.trim())
+
 /** How long a login may take once the server has answered: time to type a password or fetch an MFA code. */
 export const AUTH_TIMEOUT_MS = 5 * 60 * 1000
 
@@ -337,10 +340,10 @@ function sshConfig(
     if (state === 'match') return verify(true)
     const msg =
       state === 'new'
-        ? `${label}The authenticity of host '${hostPort}' can't be established.\r\nKey fingerprint is ${fp}.\r\nTrust this host? (yes/no): `
-        : `${label}WARNING: THE HOST KEY FOR '${hostPort}' HAS CHANGED.\r\nNew fingerprint is ${fp}. This could be an attack.\r\nType 'yes' to trust the new key anyway: `
+        ? `${label}The authenticity of host '${hostPort}' can't be established.\r\nKey fingerprint is ${fp}.\r\nTrust this host? (y/n): `
+        : `${label}WARNING: THE HOST KEY FOR '${hostPort}' HAS CHANGED.\r\nNew fingerprint is ${fp}. This could be an attack.\r\nTrust the new key anyway? (y/n): `
     ask(msg, true).then((a) => {
-      const ok = a.trim().toLowerCase() === 'yes'
+      const ok = isYes(a)
       if (ok) trustHostKey(hostPort, key)
       verify(ok)
     })
