@@ -1,4 +1,5 @@
-import { net } from 'electron'
+import { app, net } from 'electron'
+import { autoUpdater } from 'electron-updater'
 import { compareVersions } from '@shared/settingsJson'
 
 import type { UpdateInfo } from '@shared/types'
@@ -7,8 +8,34 @@ export type { UpdateInfo }
 const RELEASES = 'https://api.github.com/repos/lvl3tech/KiriXterm/releases?per_page=20'
 
 /**
- * Looks for a newer release on GitHub. Nothing is downloaded or installed: the app offers a link to
- * the release page (the installer isn't code-signed yet, so Windows asks before running it anyway).
+ * Downloads the installer for a release the check above found, in the background. electron-updater
+ * reads `latest.yml` from the same GitHub Release and refuses a file whose SHA-512 does not match.
+ * It installs when the app is next quit, or at once on installNow(). Only a packaged Windows build
+ * updates itself; anything else (dev runs, Linux test boxes) keeps the "see what's new" link only.
+ */
+let downloading: string | undefined
+export function downloadUpdate(version: string, beta: boolean, onProgress: (ready: boolean, error?: string) => void) {
+  if (!app.isPackaged || process.platform !== 'win32' || downloading === version) return
+  downloading = version
+  autoUpdater.autoDownload = true
+  autoUpdater.autoInstallOnAppQuit = true
+  autoUpdater.allowPrerelease = beta
+  autoUpdater.removeAllListeners()
+  autoUpdater.on('update-downloaded', () => onProgress(true))
+  autoUpdater.on('error', (e) => {
+    downloading = undefined // try again at the next daily check
+    onProgress(false, e.message)
+  })
+  autoUpdater.checkForUpdates().catch((e: Error) => {
+    downloading = undefined
+    onProgress(false, e.message)
+  })
+}
+
+export const installNow = () => autoUpdater.quitAndInstall(false, true)
+
+/**
+ * Looks for a newer release on GitHub (for the version number and notes shown to the person).
  */
 export async function checkForUpdate(current: string, channel: 'stable' | 'beta'): Promise<UpdateInfo> {
   const base: UpdateInfo = { checked: Date.now(), current }

@@ -260,6 +260,8 @@ export interface UpdateInfo {
   checked: number
   current: string
   latest?: { version: string; url: string; prerelease: boolean; notes: string }
+  /** The installer for `latest` is downloaded and checked; it installs on quit or on "Restart to update". */
+  ready?: boolean
   error?: string
 }
 
@@ -591,6 +593,8 @@ export interface KiriApi {
     check(): Promise<UpdateInfo | undefined>
     last(): Promise<UpdateInfo | undefined>
     onAvailable(cb: (u: UpdateInfo) => void): () => void
+    /** Closes the app and runs the downloaded installer. Only does something when `ready`. */
+    install(): Promise<void>
   }
   window: {
     minimize(): void

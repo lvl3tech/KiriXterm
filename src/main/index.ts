@@ -24,7 +24,7 @@ import { homedir, release as osRelease } from 'node:os'
 import { desktop } from './desktop'
 import { lock } from './lock'
 import { autoBackup, backupNow, listBackups, readBackup, restoreBackup } from './backup'
-import { checkForUpdate, type UpdateInfo } from './updates'
+import { checkForUpdate, downloadUpdate, installNow, type UpdateInfo } from './updates'
 
 const extensionsDir = () => join(store.dataDir(), 'extensions')
 let shellCache: { at: number; list: ReturnType<typeof detectShells> } | undefined
@@ -45,7 +45,14 @@ async function runUpdateCheck(force = false): Promise<UpdateInfo | undefined> {
   if (channel === 'off' && !force) return lastUpdate
   const u = await checkForUpdate(app.getVersion(), channel === 'beta' ? 'beta' : 'stable')
   lastUpdate = u
-  if (u.latest) win?.webContents.send('app:update', u)
+  if (u.latest) {
+    win?.webContents.send('app:update', u)
+    downloadUpdate(u.latest.version, channel === 'beta', (ready) => {
+      if (!ready || !lastUpdate) return
+      lastUpdate = { ...lastUpdate, ready: true }
+      win?.webContents.send('app:update', lastUpdate)
+    })
+  }
   return u
 }
 
@@ -602,6 +609,7 @@ function registerIpcRest() {
   // Updates
   handle('updates:check', () => runUpdateCheck(true))
   handle('updates:last', () => lastUpdate)
+  handle('updates:install', () => (lastUpdate?.ready ? installNow() : undefined))
 
   handle('app:systemInfo', () => ({
     version: app.getVersion(),

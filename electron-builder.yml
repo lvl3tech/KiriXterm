@@ -8,7 +8,17 @@ files:
   - package.json
 # node-pty and serialport ship prebuilt Windows binaries for x64 and arm64 (N-API), so no C++ toolchain or rebuild is needed.
 npmRebuild: false
-publish: null
+# electron-updater reads the update feed (latest.yml) from the GitHub Release of the same repo.
+publish:
+  provider: github
+  owner: lvl3tech
+  repo: KiriXterm
+# Turn off Electron features the app never uses, so a stolen copy of the exe cannot be used as a plain Node runtime.
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  onlyLoadAppFromAsar: true
 asarUnpack:
   - node_modules/node-pty/**
   - node_modules/@serialport/bindings-cpp/**
