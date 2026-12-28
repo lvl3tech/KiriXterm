@@ -12,7 +12,10 @@ import { toKeystrokes } from '@shared/snippets'
 import { actionFor, keyCapture } from '@shared/shortcuts'
 import { paneBackground, schemeFor, xtermTheme } from '../theme'
 import { WebglAddon } from '@xterm/addon-webgl'
-import { errText } from './ui'
+import { isSingleKeyPrompt, singleKeyAnswer } from '@shared/prompts'
+import { pickScheme } from '@shared/termSchemes'
+import { allSchemes } from '../theme'
+import { ContextMenu, errText, type MenuRow } from './ui'
 
 export interface TabSpec {
   id: string
@@ -49,12 +52,18 @@ interface Props {
   footer?: ReactNode
   /** Pane header shown in split view. */
   header?: ReactNode
+  /** Color scheme id to draw with while the picker previews one (not saved). */
+  schemePreview?: string
+  /** Bumps when a host's or folder's saved options change, so the terminal reads them again. */
+  lookRev?: number
+  /** Open the color scheme picker for this tab. */
+  onPickScheme?: (tabId: string) => void
 }
 
 /** Seconds between automatic reconnect tries after a drop. */
 const BACKOFF = [3, 5, 10, 20, 30]
 
-export function TerminalView({ tab, active, focused, slot, dark, settings, onStatus, onFocus, onSize, onLog, onSnippets, header, footer }: Props) {
+export function TerminalView({ tab, active, focused, slot, dark, settings, onStatus, onFocus, onSize, onLog, onSnippets, header, footer, schemePreview, onPickScheme, lookRev }: Props) {
   const onSnippetsRef = useRef(onSnippets)
   onSnippetsRef.current = onSnippets
   const el = useRef<HTMLDivElement>(null)
@@ -72,7 +81,9 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
   const [hostLook, setHostLook] = useState<Partial<HostOptions>>()
   const sidRef = useRef<string>(undefined)
   const look: Settings = { ...settings, ...hostLook }
-  const scheme = schemeFor(look, dark)
+  const schemeId = schemePreview ?? hostLook?.termScheme
+  const scheme = schemeId ? pickScheme(allSchemes(settings.customSchemes), schemeId, dark) : schemeFor(look, dark)
+  const [menu, setMenu] = useState<{ x: number; y: number }>()
   const webgl = useRef<WebglAddon>(undefined)
   /** Turns GPU drawing on or off. If the GPU or driver lets go of the context, drawing falls back to the normal renderer. */
   const applyGpu = (t: Terminal, mode: Settings['gpuRendering']) => {
@@ -116,6 +127,24 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
     clearTimeout(noticeTimer.current)
     noticeTimer.current = setTimeout(() => setNotice(undefined), 6000)
   }
+
+  /** Reads the host's own look (after folder defaults) from the library. */
+  const loadLook = () => {
+    if (tab.kind !== 'host') return
+    window.kiri.hosts
+      .effective(tab.target)
+      .then((o) => {
+        const pick: Partial<HostOptions> = {}
+        for (const k of TERMINAL_OPTION_KEYS) if (o[k] !== undefined) (pick as Record<string, unknown>)[k] = o[k]
+        setHostLook(pick)
+        autoRef.current = o.autoReconnect
+      })
+      .catch(() => {})
+  }
+  useEffect(() => {
+    if (lookRev) loadLook()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lookRev])
 
   useEffect(() => {
     const term = new Terminal({
@@ -161,19 +190,10 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
     terminals.set(tab.id, entry)
     entry.openSnippets = () => onSnippetsRef.current?.(tab.id)
 
-    if (tab.kind === 'host')
-      window.kiri.hosts
-        .effective(tab.target)
-        .then((o) => {
-          const pick: Partial<HostOptions> = {}
-          for (const k of TERMINAL_OPTION_KEYS) if (o[k] !== undefined) (pick as Record<string, unknown>)[k] = o[k]
-          setHostLook(pick)
-          autoRef.current = o.autoReconnect
-        })
-        .catch(() => {})
+    loadLook()
 
     // Answers to password / host-key prompts are typed into the terminal, like OpenSSH.
-    let prompt: { echo: boolean; buf: string } | undefined
+    let prompt: { echo: boolean; buf: string; single?: boolean } | undefined
     let sessionId: string | undefined
     /** The host's connection ended; Enter opens it again in this tab. */
     let ended = false
@@ -215,7 +235,7 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
       ),
       h.session.onPrompt((sid, text, echo) =>
         route(sid, () => {
-          prompt = { echo, buf: '' }
+          prompt = { echo, buf: '', single: settingsRef.current.singleKeyYesNo && isSingleKeyPrompt(text) }
           term.write('\r\n' + text)
         })
       ),
@@ -254,8 +274,9 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
       paste(text)
     }
     const onContext = (e: MouseEvent) => {
-      if (!settingsRef.current.rightClickPaste) return
       e.preventDefault()
+      // Right-click pastes (PuTTY style) unless that is off; Shift+right-click always opens the menu.
+      if (!settingsRef.current.rightClickPaste || e.shiftKey) return setMenu({ x: e.clientX, y: e.clientY })
       const sel = term.getSelection()
       if (sel) {
         navigator.clipboard.writeText(sel)
@@ -315,7 +336,17 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
       }
       if (!sessionId) return
       if (prompt) {
-        if (d === '\r') {
+        if (prompt.single) {
+          // Y or N answers a first-time host key question at once. Anything else is ignored; Enter or Esc means no.
+          const a = singleKeyAnswer(d)
+          const answer = a ?? (d === '\r' || d === '\x1b' ? 'no' : undefined)
+          if (answer) {
+            term.write(a === 'yes' ? 'yes' : 'no')
+            h.session.answerPrompt(sessionId, answer)
+            prompt = undefined
+            term.write('\r\n')
+          }
+        } else if (d === '\r') {
           h.session.answerPrompt(sessionId, prompt.buf)
           prompt = undefined
           term.write('\r\n')
@@ -512,6 +543,19 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
     if (active && focused !== false) requestAnimationFrame(() => termRef.current?.focus())
   }, [active, focused])
 
+  const menuItems = (): MenuRow[] => {
+    const t = termRef.current
+    const sel = t?.getSelection()
+    return [
+      { label: 'Copy', disabled: !sel, run: () => navigator.clipboard.writeText(sel ?? '') },
+      { label: 'Paste', run: () => navigator.clipboard.readText().then((x) => terminals.get(tab.id)?.paste?.(x)) },
+      { label: 'Select all', run: () => t?.selectAll() },
+      null,
+      { label: 'Color scheme…', run: () => onPickScheme?.(tab.id), disabled: !onPickScheme },
+      null,
+      { label: 'Clear screen', run: () => t?.clear() }
+    ]
+  }
   return (
     <div
       className={'terminal-wrap' + (slot !== undefined ? ' in-split' : '') + (focused ? ' focused' : '')}
@@ -519,6 +563,7 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
       onMouseDown={() => onFocus?.(tab.id)}
     >
       {header}
+      {menu && <ContextMenu {...menu} items={menuItems()} onClose={() => setMenu(undefined)} />}
       {banner?.status === 'connecting' && <div className="term-banner">{banner.message ?? 'Connecting…'}</div>}
       {offer && (
         <div className="term-bar">

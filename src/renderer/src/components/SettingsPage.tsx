@@ -202,6 +202,7 @@ export function SettingsPage(p: Props) {
     { section: 'terminal', label: 'Word separators', hint: 'Characters that end a word when you double-click.', keywords: 'select', control: text('wordSeparator', ' ()[]{}\'"') },
     { section: 'terminal', label: 'Copy on select', keywords: 'clipboard', control: toggle('copyOnSelect') },
     { section: 'terminal', label: 'Right-click pastes', hint: 'Like PuTTY and MobaXterm. With a selection, right-click copies it instead.', keywords: 'clipboard mouse', control: toggle('rightClickPaste') },
+    { section: 'terminal', label: 'Single-key Y/N prompts', hint: 'Answer the new-host trust question by pressing Y or N, without Enter. A changed host key always needs the full word yes.', keywords: 'ssh host key trust confirm enter', control: toggle('singleKeyYesNo') },
     { section: 'terminal', label: 'Warn before pasting several lines', hint: 'Each line would run as a command.', keywords: 'clipboard paste multi-line', control: toggle('multilinePasteWarning') },
     { section: 'terminal', label: 'Bell', keywords: 'sound beep', control: seg('bell', [['none', 'Off'], ['flash', 'Flash'], ['sound', 'Sound']]) },
     {

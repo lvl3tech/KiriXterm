@@ -12,6 +12,7 @@ import { DEFAULT_SERIAL, type Encoding, type Host, type RemoteEntry, type Sessio
 import { makeAutoLogin } from './autologin'
 import { makeCodec } from './codec'
 import { SessionLog, type LogOptions } from './sessionLog'
+import { isFullYes, isYes } from '@shared/prompts'
 import { checkHostKey, fingerprint, trustHostKey } from './knownHosts'
 import { TelnetProtocol } from './telnet'
 import { localTunnels } from './tunnels'
@@ -279,7 +280,7 @@ export function openSsh(wc: WebContents, host: Host, login: SshLogin, opts: SshO
 }
 
 /** A yes/no answer typed at a prompt: y or yes, any case. Anything else, including a bare Enter, is no. */
-export const isYes = (answer: string) => /^(y|yes)$/i.test(answer.trim())
+export { isYes }
 
 /** How long a login may take once the server has answered: time to type a password or fetch an MFA code. */
 export const AUTH_TIMEOUT_MS = 5 * 60 * 1000
@@ -341,9 +342,9 @@ function sshConfig(
     const msg =
       state === 'new'
         ? `${label}The authenticity of host '${hostPort}' can't be established.\r\nKey fingerprint is ${fp}.\r\nTrust this host? (y/n): `
-        : `${label}WARNING: THE HOST KEY FOR '${hostPort}' HAS CHANGED.\r\nNew fingerprint is ${fp}. This could be an attack.\r\nTrust the new key anyway? (y/n): `
+        : `${label}WARNING: THE HOST KEY FOR '${hostPort}' HAS CHANGED.\r\nNew fingerprint is ${fp}. This could be an attack.\r\nType yes to trust the new key anyway, or no to cancel (yes/no): `
     ask(msg, true).then((a) => {
-      const ok = isYes(a)
+      const ok = state === 'new' ? isYes(a) : isFullYes(a)
       if (ok) trustHostKey(hostPort, key)
       verify(ok)
     })

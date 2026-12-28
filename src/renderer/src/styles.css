@@ -694,3 +694,10 @@ button:not(:disabled) { cursor: pointer; }
 .help-foot { display: flex; align-items: center; gap: 8px; padding: 10px 4px; color: var(--muted); }
 .preview-row { flex-wrap: wrap; }
 .risk-chip { flex-basis: 100%; margin: 2px 0 0 26px; font-size: 12px; color: var(--warn, #d9822b); word-break: break-all; }
+
+/* Color scheme picker */
+.scheme-picker { width: 420px; max-width: 92vw; display: flex; flex-direction: column; gap: 10px; }
+.scheme-list { max-height: 320px; overflow: auto; display: flex; flex-direction: column; gap: 2px; border: 1px solid var(--border, #3a3a4a); border-radius: 8px; padding: 4px; }
+.scheme-item { display: flex; align-items: center; gap: 10px; text-align: left; padding: 6px 8px; border-radius: 6px; background: transparent; border: 1px solid transparent; color: inherit; cursor: pointer; }
+.scheme-item:hover { background: rgba(127, 127, 127, 0.12); }
+.scheme-item.on { border-color: var(--accent, #8b6cff); background: rgba(127, 127, 127, 0.16); }
