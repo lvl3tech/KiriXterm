@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { addArubaSnippets, ARUBA_SNIPPETS, SNIPPET_PLATFORM_LABELS } from '../src/shared/arubaSnippets'
+import { addArubaSnippets, ARUBA_LIBRARY, ARUBA_SNIPPETS, SNIPPET_PLATFORM_LABELS } from '../src/shared/arubaSnippets'
 import { askedVars, fillSnippet, toKeystrokes } from '../src/shared/snippets'
 import { DEFAULT_SETTINGS } from '../src/shared/types'
 
@@ -24,7 +24,7 @@ describe('the Aruba snippet library', () => {
     ]
     const migrated = addArubaSnippets(existing)
     expect(migrated.slice(0, 2)).toEqual(existing)
-    expect(migrated).toHaveLength(ARUBA_SNIPPETS.length + 1)
+    expect(migrated).toHaveLength(ARUBA_LIBRARY.length + 1)
     expect(addArubaSnippets(migrated)).toEqual(migrated)
   })
 

@@ -49,6 +49,10 @@ const api: KiriApi = {
     pickFile: () => ipcRenderer.invoke('import:pickFile'),
     commit: (hosts, indexes) => ipcRenderer.invoke('import:commit', hosts, indexes)
   },
+  scripts: {
+    importFiles: () => ipcRenderer.invoke('scripts:import'),
+    exportFile: (name, text) => ipcRenderer.invoke('scripts:export', name, text)
+  },
   export: {
     preview: (scope) => ipcRenderer.invoke('export:preview', scope),
     run: (scope, format, passphrase) => ipcRenderer.invoke('export:run', scope, format, passphrase),
@@ -73,7 +77,7 @@ const api: KiriApi = {
     logState: (id) => ipcRenderer.invoke('session:logState', id),
     onLog: (cb) => on('session:log', cb),
     showLog: (path) => ipcRenderer.send('session:showLog', path),
-    sendText: (id, text) => ipcRenderer.invoke('session:sendText', id, text)
+    sendText: (id, text, lineMs) => ipcRenderer.invoke('session:sendText', id, text, lineMs)
   },
   tunnels: {
     list: (id) => ipcRenderer.invoke('tunnels:list', id),

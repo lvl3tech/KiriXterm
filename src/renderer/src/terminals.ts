@@ -20,6 +20,8 @@ export const terminals = new Map<
     openFind?: () => void
     /** Opens the snippet picker for this tab. */
     openSnippets?: () => void
+    /** Opens the script picker for this tab. */
+    openScripts?: () => void
   }
 >()
 
@@ -30,10 +32,10 @@ export const terminals = new Map<
 export const mirror = { on: false, targets: new Set<string>() }
 
 /** Sends text to a tab's session, paced by the host's paste delays. */
-export function sendToTab(tabId: string, text: string): Promise<void> {
+export function sendToTab(tabId: string, text: string, lineDelayMs?: number): Promise<void> {
   const t = terminals.get(tabId)
   if (!t?.sessionId) return Promise.reject(new Error('Not connected'))
-  return window.kiri.session.sendText(t.sessionId, text)
+  return window.kiri.session.sendText(t.sessionId, text, lineDelayMs)
 }
 
 /** Tabs moving to another window: closing them here must not end their session. */

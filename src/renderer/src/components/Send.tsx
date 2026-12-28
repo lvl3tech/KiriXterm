@@ -21,10 +21,14 @@ export interface PendingSend {
   text: string
   enter: boolean
   tabIds: string[]
+  /** Ask before sending even when there is nothing to fill in. */
+  confirm?: boolean
+  lineDelayMs?: number
+  description?: string
 }
 
 /** Asks for the {{variables}} a snippet needs, once for all target tabs. */
-export function VarDialog({ pending, onSend, onCancel }: { pending: PendingSend; onSend: (answers: Record<string, string>) => void; onCancel: () => void }) {
+export function VarDialog({ pending, fill, onSend, onCancel }: { pending: PendingSend; fill?: (text: string, answers: Record<string, string>) => string; onSend: (answers: Record<string, string>) => void; onCancel: () => void }) {
   const vars = useMemo(() => askedVars(pending.text), [pending.text])
   const [vals, setVals] = useState<Record<string, string>>(() => Object.fromEntries(vars.map((v) => [v.name, v.def])))
   return (
@@ -39,8 +43,9 @@ export function VarDialog({ pending, onSend, onCancel }: { pending: PendingSend;
         }}
       >
         <h2>{pending.title}</h2>
+        {pending.description && <span className="hint">{pending.description}</span>}
         <span className="hint">
-          Fill in the values{pending.tabIds.length > 1 ? `. They're used for all ${pending.tabIds.length} tabs; {{host}} and the like are filled in per tab.` : '.'}
+          {vars.length === 0 ? 'Check the lines below, then send.' : 'Fill in the values'}{vars.length === 0 ? (pending.tabIds.length > 1 ? ` This goes to ${pending.tabIds.length} tabs.` : '') : pending.tabIds.length > 1 ? `. They're used for all ${pending.tabIds.length} tabs; {{host}} and the like are filled in per tab.` : '.'}
         </span>
         {vars.map((v, i) => (
           <label key={v.name}>
@@ -48,7 +53,7 @@ export function VarDialog({ pending, onSend, onCancel }: { pending: PendingSend;
             <input autoFocus={i === 0} value={vals[v.name] ?? ''} onChange={(e) => setVals({ ...vals, [v.name]: e.target.value })} />
           </label>
         ))}
-        <pre className="snippet-preview">{pending.text}</pre>
+        <pre className="snippet-preview">{fill ? fill(pending.text, vals) : pending.text}</pre>
         <div className="modal-actions">
           <span className="spacer" />
           <button type="button" className="btn" onClick={onCancel}>
@@ -64,14 +69,14 @@ export function VarDialog({ pending, onSend, onCancel }: { pending: PendingSend;
 }
 
 /** Ctrl+Shift+S: pick a snippet to run in the current tab. */
-export function SnippetPicker({ snippets, onRun, onEdit, onClose }: { snippets: Snippet[]; onRun: (s: Snippet) => void; onEdit: () => void; onClose: () => void }) {
+export function SnippetPicker({ snippets, scripts, onRun, onEdit, onClose }: { snippets: Snippet[]; /** Only list scripts (Ctrl+Shift+R). */ scripts?: boolean; onRun: (s: Snippet) => void; onEdit: () => void; onClose: () => void }) {
   const [q, setQ] = useState('')
   const [sel, setSel] = useState(0)
   const [platform, setPlatform] = useState<SnippetPlatform | ''>('')
   const n = q.trim().toLowerCase()
-  const items = snippets.filter((s) => {
+  const items = snippets.filter((s) => (!scripts || s.script)).filter((s) => {
     const label = s.platform ? SNIPPET_PLATFORM_LABELS[s.platform] : ''
-    return (!platform || s.platform === platform) && `${label} ${s.name} ${s.text}`.toLowerCase().includes(n)
+    return (!platform || s.platform === platform) && `${label} ${s.name} ${s.description ?? ''} ${s.text}`.toLowerCase().includes(n)
   })
   const run = (s?: Snippet) => {
     if (!s) return
@@ -84,8 +89,8 @@ export function SnippetPicker({ snippets, onRun, onEdit, onClose }: { snippets: 
       <div className="palette" onMouseDown={(e) => e.stopPropagation()}>
         <input
           autoFocus
-          aria-label="Find a snippet"
-          placeholder="Find a snippet…"
+          aria-label={scripts ? 'Find a script' : 'Find a snippet'}
+          placeholder={scripts ? 'Find a script…' : 'Find a snippet…'}
           value={q}
           onChange={(e) => (setQ(e.target.value), setSel(0))}
           onKeyDown={(e) => {
@@ -105,12 +110,12 @@ export function SnippetPicker({ snippets, onRun, onEdit, onClose }: { snippets: 
             <button key={s.id} className={'row' + (i === sel ? ' sel' : '')} onMouseEnter={() => setSel(i)} onClick={() => run(s)}>
               <Zap size={14} />
               <span className="snippet-picker-name">{s.name}{s.platform && <small>{SNIPPET_PLATFORM_LABELS[s.platform]}</small>}</span>
-              <span className="row-sub muted mono">{s.text.split('\n')[0].slice(0, 60)}</span>
+              <span className="row-sub muted mono">{s.description ?? s.text.split('\n')[0].slice(0, 60)}</span>
             </button>
           ))}
-          {!items.length && <div className="empty">No snippets match.</div>}
+          {!items.length && <div className="empty">{scripts ? 'No scripts match. Add one in Settings.' : 'No snippets match.'}</div>}
           <button className="row" onClick={() => (onClose(), onEdit())}>
-            <Pencil size={14} /> Edit snippets…
+            <Pencil size={14} /> Edit {scripts ? 'scripts' : 'snippets'}…
           </button>
         </div>
       </div>

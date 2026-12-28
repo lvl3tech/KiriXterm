@@ -1,6 +1,6 @@
 import type { ReportKind, SystemInfo } from './report'
 import type { Snippet } from './snippets'
-import { ARUBA_SNIPPETS } from './arubaSnippets'
+import { ARUBA_LIBRARY } from './arubaSnippets'
 import type { HighlightRule } from './highlight'
 import type { BulkImpact, BulkRequest } from './bulk'
 import type { TermScheme } from './termSchemes'
@@ -438,7 +438,7 @@ export const DEFAULT_SETTINGS: Settings = {
     { id: 'sn-cisco-nopage', name: 'No paging (Cisco)', text: 'terminal length 0', button: true, enter: true },
     { id: 'sn-int-brief', name: 'Interfaces', text: 'show interface brief', button: true, enter: true },
     { id: 'sn-vlan-port', name: 'VLAN on a port', text: 'show vlan port {{port:1/1/1}} detail', button: false, enter: true },
-    ...ARUBA_SNIPPETS
+    ...ARUBA_LIBRARY
   ],
   showButtonBar: true,
   shortcuts: {},
@@ -510,6 +510,12 @@ export interface KiriApi {
     /** indexes: positions in the last run's hosts, so saved passwords in a KiriXshell file follow their host. */
     commit(hosts: Omit<Host, 'id'>[], indexes?: number[]): Promise<number>
   }
+  scripts: {
+    /** Picks one or more text files (.txt, .cfg, .sh, ...) to turn into scripts. Undefined if cancelled. */
+    importFiles(): Promise<{ name: string; text: string }[] | undefined>
+    /** Saves a script's text to a file the user picks. Returns the path, or undefined if cancelled. */
+    exportFile(name: string, text: string): Promise<string | undefined>
+  }
   export: {
     /** How many hosts a scope holds and how many have a saved password (theirs or their credential's). */
     preview(scope: ExportScope): Promise<{ label: string; hosts: number; withPasswords: number }>
@@ -543,7 +549,7 @@ export interface KiriApi {
     /** Opens Explorer at the log file (or the logs folder). */
     showLog(path?: string): void
     /** Types text into a session, paced by the host's paste delays. */
-    sendText(sessionId: string, text: string): Promise<void>
+    sendText(sessionId: string, text: string, lineDelayMs?: number): Promise<void>
   }
   tunnels: {
     list(sessionId: string): Promise<LocalTunnel[]>

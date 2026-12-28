@@ -1,4 +1,5 @@
 import type { Snippet, SnippetPlatform } from './snippets'
+import { ARUBA_CX_SCRIPTS } from './arubaScripts'
 
 export const SNIPPET_PLATFORM_LABELS: Record<SnippetPlatform, string> = {
   'aos-switch': 'Aruba AOS-Switch',
@@ -6,7 +7,7 @@ export const SNIPPET_PLATFORM_LABELS: Record<SnippetPlatform, string> = {
   'arubaos-8': 'ArubaOS 8 controllers'
 }
 
-export const ARUBA_SNIPPET_LIBRARY_VERSION = 1
+export const ARUBA_SNIPPET_LIBRARY_VERSION = 2
 
 const commands: Record<SnippetPlatform, [slug: string, name: string, command: string][]> = {
   'aos-switch': [
@@ -57,7 +58,10 @@ export const ARUBA_SNIPPETS: Snippet[] = (Object.keys(commands) as SnippetPlatfo
   }))
 )
 
+/** Show commands plus the starter AOS-CX scripts. */
+export const ARUBA_LIBRARY: Snippet[] = [...ARUBA_SNIPPETS, ...ARUBA_CX_SCRIPTS]
+
 export function addArubaSnippets(existing: Snippet[]): Snippet[] {
   const ids = new Set(existing.map((snippet) => snippet.id))
-  return [...existing, ...ARUBA_SNIPPETS.filter((snippet) => !ids.has(snippet.id))]
+  return [...existing, ...ARUBA_LIBRARY.filter((snippet) => !ids.has(snippet.id))]
 }

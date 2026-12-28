@@ -140,6 +140,7 @@ const TOPICS: Topic[] = [
     body: (
       <ul>
         <li><K>Ctrl+Shift+S</K> runs a saved snippet in the current tab. Create snippets in Settings › Snippets &amp; sending.</li>
+        <li><K>Ctrl+Shift+R</K> lists your scripts: multi-line command sets such as the starter Aruba AOS-CX ones (VLANs, access and trunk ports, LAGs). It asks for values, shows the exact lines, and sends only when you click Send. Add your own, or load .txt files, in Settings › Snippets &amp; sending.</li>
         <li><K>Ctrl+Shift+M</K> opens the command bar to send the same commands to several tabs. By default you write the commands, then send. A <b>live mirror</b> option types into every chosen tab at once, with a warning.</li>
         <li>Paste pacing slows pasted text down for devices that drop characters.</li>
       </ul>

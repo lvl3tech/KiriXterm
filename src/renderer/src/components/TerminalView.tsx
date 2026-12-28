@@ -47,7 +47,7 @@ interface Props {
   /** The session log's path while it records, undefined when it stops. */
   onLog?: (tabId: string, path: string | undefined) => void
   /** Ctrl+Shift+S: pick a snippet to run in this tab. */
-  onSnippets?: (tabId: string) => void
+  onSnippets?: (tabId: string, scripts?: boolean) => void
   /** Shown under the terminal, e.g. the button bar. */
   footer?: ReactNode
   /** Pane header shown in split view. */
@@ -189,6 +189,7 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
     }
     terminals.set(tab.id, entry)
     entry.openSnippets = () => onSnippetsRef.current?.(tab.id)
+    entry.openScripts = () => onSnippetsRef.current?.(tab.id, true)
 
     loadLook()
 
@@ -449,7 +450,8 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
         break: tab.kind === 'host' ? entry.sendBreak : undefined,
         log: entry.toggleLog,
         find: openFind,
-        snippets: entry.openSnippets
+        snippets: entry.openSnippets,
+        scripts: entry.openScripts
       }
       const fn = act ? run[act] : undefined
       if (!fn) return true
