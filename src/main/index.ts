@@ -24,6 +24,7 @@ import { homedir, release as osRelease } from 'node:os'
 import { desktop } from './desktop'
 import { lock } from './lock'
 import { autoBackup, backupNow, listBackups, readBackup, restoreBackup } from './backup'
+import { applyProgress } from '@shared/updateProgress'
 import { canSelfUpdate, checkForUpdate, downloadUpdate, installNow, type UpdateInfo } from './updates'
 
 const extensionsDir = () => join(store.dataDir(), 'extensions')
@@ -49,9 +50,9 @@ async function runUpdateCheck(force = false): Promise<UpdateInfo | undefined> {
   lastUpdate = sameAsBefore && lastUpdate?.ready ? { ...u, ready: true } : u
   if (u.latest && !lastUpdate.ready && canSelfUpdate()) {
     lastUpdate = { ...lastUpdate, downloading: true }
-    downloadUpdate(u.latest.version, channel === 'beta', (ready, error) => {
+    downloadUpdate(u.latest.version, channel === 'beta', (e) => {
       if (!lastUpdate?.latest || lastUpdate.latest.version !== u.latest!.version) return
-      lastUpdate = ready ? { ...lastUpdate, ready: true, downloading: false } : { ...lastUpdate, downloading: false, error: `Couldn't download the update (${error}).` }
+      lastUpdate = applyProgress(lastUpdate, e)
       win?.webContents.send('app:update', lastUpdate)
     })
   }
@@ -613,7 +614,13 @@ function registerIpcRest() {
   handle('updates:check', () => runUpdateCheck(true))
   handle('updates:last', () => lastUpdate)
   handle('updates:can-install', () => canSelfUpdate())
-  handle('updates:install', () => (lastUpdate?.ready ? installNow() : undefined))
+  handle('updates:install', () => {
+    if (!lastUpdate?.ready) return
+    // Tell the window first so it can show "Installing…", then hand over to the silent installer.
+    lastUpdate = { ...lastUpdate, installing: true }
+    win?.webContents.send('app:update', lastUpdate)
+    setTimeout(() => installNow(), 600)
+  })
 
   handle('app:systemInfo', () => ({
     version: app.getVersion(),

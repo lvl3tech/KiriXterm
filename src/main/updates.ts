@@ -3,6 +3,7 @@ import { autoUpdater } from 'electron-updater'
 import { compareVersions } from '@shared/settingsJson'
 
 import type { UpdateInfo } from '@shared/types'
+import type { UpdateProgress } from '@shared/updateProgress'
 export type { UpdateInfo }
 
 const RELEASES = 'https://api.github.com/repos/lvl3tech/KiriXterm/releases?per_page=20'
@@ -15,25 +16,30 @@ const RELEASES = 'https://api.github.com/repos/lvl3tech/KiriXterm/releases?per_p
  */
 let downloading: string | undefined
 export const canSelfUpdate = () => app.isPackaged && process.platform === 'win32'
-export function downloadUpdate(version: string, beta: boolean, onProgress: (ready: boolean, error?: string) => void) {
+export function downloadUpdate(version: string, beta: boolean, onProgress: (e: UpdateProgress) => void) {
   if (!canSelfUpdate() || downloading === version) return
   downloading = version
   autoUpdater.autoDownload = true
   autoUpdater.autoInstallOnAppQuit = true
   autoUpdater.allowPrerelease = beta
   autoUpdater.removeAllListeners()
-  autoUpdater.on('update-downloaded', () => onProgress(true))
+  autoUpdater.on('download-progress', (p) => onProgress({ percent: p.percent }))
+  autoUpdater.on('update-downloaded', () => onProgress({ ready: true }))
   autoUpdater.on('error', (e) => {
     downloading = undefined // try again at the next daily check
-    onProgress(false, e.message)
+    onProgress({ error: e.message })
   })
   autoUpdater.checkForUpdates().catch((e: Error) => {
     downloading = undefined
-    onProgress(false, e.message)
+    onProgress({ error: e.message })
   })
 }
 
-export const installNow = () => autoUpdater.quitAndInstall(false, true)
+/**
+ * Runs the downloaded installer with no wizard (isSilent) and starts the new version when it is done
+ * (isForceRunAfter). Without isSilent the NSIS wizard opens and the person has to click through it.
+ */
+export const installNow = () => autoUpdater.quitAndInstall(true, true)
 
 /**
  * Looks for a newer release on GitHub (for the version number and notes shown to the person).
