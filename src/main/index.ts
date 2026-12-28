@@ -292,6 +292,30 @@ function registerIpc() {
   ipcMain.on('export:reveal', (_e, path: string) => {
     if (typeof path === 'string' && existsSync(path)) shell.showItemInFolder(path)
   })
+  handle('scripts:import', async () => {
+    const r = await dialog.showOpenDialog(win!, {
+      title: 'Add scripts from files',
+      properties: ['openFile', 'multiSelections'],
+      filters: [{ name: 'Script files', extensions: ['txt', 'cfg', 'conf', 'sh', 'cli', 'script', 'log'] }, { name: 'All files', extensions: ['*'] }]
+    })
+    if (r.canceled) return undefined
+    const out: { name: string; text: string }[] = []
+    for (const path of r.filePaths.slice(0, 50)) {
+      const buf = readFileSync(path)
+      if (buf.length > 256 * 1024) throw new Error(`${baseName(path)} is larger than 256 KB, which is too big for a script.`)
+      if (buf.includes(0)) throw new Error(`${baseName(path)} is not a text file.`)
+      out.push({ name: baseName(path), text: buf.toString('utf8') })
+    }
+    return out
+  })
+  handle('scripts:export', async (_e, name: string, text: string) => {
+    if (typeof name !== 'string' || typeof text !== 'string') return undefined
+    const safe = name.replace(/[\\/:*?"<>|]+/g, '-').trim() || 'script'
+    const r = await dialog.showSaveDialog(win!, { title: 'Save script', defaultPath: join(app.getPath('documents'), safe + '.txt'), filters: [{ name: 'Text file', extensions: ['txt'] }] })
+    if (r.canceled || !r.filePath) return undefined
+    writeFileSync(r.filePath, text.replace(/\r?\n/g, '\r\n'), 'utf8')
+    return r.filePath
+  })
   handle('import:pickFile', async () => {
     const r = await dialog.showOpenDialog(win!, {
       properties: ['openFile'],
@@ -444,13 +468,13 @@ function registerIpc() {
       }
     }
   })
-  handle('session:sendText', async (e, id: string, text: string) => {
+  handle('session:sendText', async (e, id: string, text: string, scriptLineMs?: number) => {
     if (sessionOps.ownerOf(id) !== e.sender) throw new Error('That tab is not in this window.')
     if (typeof text !== 'string') return
     const hostId = sessionOps.hostOf(id)
     const host = hostId ? store.getHost(hostId) : undefined
     const pace = host ? store.effectiveOptions(host) : store.getSettings()
-    const lineMs = Math.min(5000, Math.max(0, Number(pace.pasteLineDelayMs) || 0))
+    const lineMs = Math.min(5000, Math.max(0, Number(pace.pasteLineDelayMs) || 0, Number(scriptLineMs) || 0))
     const charMs = Math.min(1000, Math.max(0, Number(pace.pasteCharDelayMs) || 0))
     if (!lineMs && !charMs) sessionOps.write(id, text)
     else await sendPaced(id, text, lineMs, charMs)

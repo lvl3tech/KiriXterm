@@ -19,6 +19,14 @@ export interface Snippet {
   /** Press Enter after the last line. */
   enter?: boolean
   color?: string
+  /** A multi-line script (Aruba CX config, for example), listed by the script shortcut. */
+  script?: boolean
+  /** What the script does, shown in the picker and the confirm step. */
+  description?: string
+  /** Show the filled-in lines and ask before anything is sent. */
+  confirm?: boolean
+  /** Pause after each line, in ms. Never shorter than the host's own paste pause. */
+  lineDelayMs?: number
 }
 
 export interface SnippetContext {

@@ -59,6 +59,7 @@ export function App() {
   const [commandBar, setCommandBar] = useState(false)
   const [snipFor, setSnipFor] = useState<string>()
   const [pending, setPending] = useState<PendingSend>()
+  const [snipScripts, setSnipScripts] = useState(false)
   const [focusSnippet, setFocusSnippet] = useState<string>()
   const [editing, setEditing] = useState<{ host?: Host; folderId?: string }>()
   const [editingFolder, setEditingFolder] = useState<{ folder?: Folder; parentId?: string }>()
@@ -181,11 +182,11 @@ export function App() {
   }
   const deliver = (p: PendingSend, answers: Record<string, string> = {}) => {
     for (const id of p.tabIds)
-      sendToTab(id, toKeystrokes(fillSnippet(p.text, ctxFor(id), answers), p.enter)).catch(() => flash(`Couldn’t send to ${tabs.find((t) => t.id === id)?.title ?? 'a tab'}: not connected.`))
+      sendToTab(id, toKeystrokes(fillSnippet(p.text, ctxFor(id), answers), p.enter), p.lineDelayMs).catch(() => flash(`Couldn’t send to ${tabs.find((t) => t.id === id)?.title ?? 'a tab'}: not connected.`))
     if (p.tabIds.length === 1) terminals.get(p.tabIds[0])?.term.focus()
   }
-  const startSend = (p: PendingSend) => (askedVars(p.text).length ? setPending(p) : deliver(p))
-  const runSnippet = (s: Snippet, tabId: string) => startSend({ title: s.name, text: s.text, enter: !!s.enter, tabIds: [tabId] })
+  const startSend = (p: PendingSend) => (askedVars(p.text).length || p.confirm ? setPending(p) : deliver(p))
+  const runSnippet = (s: Snippet, tabId: string) => startSend({ title: s.name, text: s.text, enter: !!s.enter, tabIds: [tabId], confirm: !!s.confirm, lineDelayMs: s.lineDelayMs, description: s.description })
   const editSnippets = (id?: string) => {
     setFocusSnippet(id)
     openSettings('snippets')
@@ -894,7 +895,7 @@ export function App() {
                 onStatus={(id, s) => setStatus((m) => ({ ...m, [id]: s }))}
                 onFocus={setFocused}
                 onLog={(id, p) => setLogs((m) => (m[id] === p ? m : { ...m, [id]: p }))}
-                onSnippets={(id) => setSnipFor(id)}
+                onSnippets={(id, scripts) => (setSnipScripts(!!scripts), setSnipFor(id))}
                 schemePreview={preview?.tab === t.id ? preview.id : sessionSchemes[t.id]}
                 lookRev={lookRev}
                 onPickScheme={setPickFor}
@@ -1130,6 +1131,7 @@ export function App() {
       )}
       {snipFor && (
         <SnippetPicker
+          scripts={snipScripts}
           snippets={settings.snippets}
           onRun={(sn) => runSnippet(sn, snipFor)}
           onEdit={() => editSnippets()}
@@ -1142,6 +1144,7 @@ export function App() {
       {pending && (
         <VarDialog
           pending={pending}
+          fill={(text, answers) => fillSnippet(text, ctxFor(pending.tabIds[0]), answers)}
           onSend={(answers) => {
             deliver(pending, answers)
             setPending(undefined)

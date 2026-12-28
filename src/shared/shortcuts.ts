@@ -24,7 +24,8 @@ export const SHORTCUTS: ShortcutAction[] = [
   { id: 'break', label: 'Send a serial break', key: 'Ctrl+Shift+B', scope: 'terminal' },
   { id: 'log', label: 'Start or stop the session log', key: 'Ctrl+Shift+L', scope: 'terminal' },
   { id: 'find', label: 'Find in the scrollback', key: 'Ctrl+Shift+H', scope: 'terminal' },
-  { id: 'snippets', label: 'Run a snippet', key: 'Ctrl+Shift+S', scope: 'terminal' }
+  { id: 'snippets', label: 'Run a snippet', key: 'Ctrl+Shift+S', scope: 'terminal' },
+  { id: 'scripts', label: 'Run a script', key: 'Ctrl+Shift+R', scope: 'terminal' }
 ]
 
 const NAMED: Record<string, string> = { ' ': 'Space', escape: 'Esc', arrowup: 'Up', arrowdown: 'Down', arrowleft: 'Left', arrowright: 'Right' }

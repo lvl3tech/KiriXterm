@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { compileRules, highlightText, HIGHLIGHT_SETS, rulesFor, type HighlightColor, type HighlightRule } from '@shared/highlight'
 import type { Credential, Folder, Settings, ShellProfile, TrashEntry, Workspace } from '@shared/types'
 import { askedVars, type Snippet, type SnippetPlatform } from '@shared/snippets'
+import { scriptFromFile } from '@shared/arubaScripts'
 import { SNIPPET_PLATFORM_LABELS } from '@shared/arubaSnippets'
 import { SnippetPlatformFilter } from './SnippetPlatformFilter'
 import { comboOf, conflicts, keyCapture, keyFor, SHORTCUTS } from '@shared/shortcuts'
@@ -1101,8 +1102,23 @@ function SnippetsEditor({ settings: s, folders, focus, onChange }: { settings: S
   const byId = useMemo(() => new Map(folders.map((f) => [f.id, f])), [folders])
   const sortedFolders = useMemo(() => folders.map((f) => ({ id: f.id, path: pathText(byId, f.id) })).sort((a, b) => a.path.localeCompare(b.path)), [folders, byId])
   const put = (id: string, patch: Partial<Snippet>) => onChange({ snippets: list.map((x) => (x.id === id ? { ...x, ...patch } : x)) })
-  const add = () => {
-    const sn: Snippet = { id: 'sn-' + Math.random().toString(36).slice(2, 10), name: 'New snippet', text: '', platform: platform || undefined, button: true, enter: true }
+  const [fileMsg, setFileMsg] = useState<string>()
+  const importFiles = async () => {
+    try {
+      const files = await window.kiri.scripts.importFiles()
+      if (!files?.length) return
+      const made = files.map((f) => scriptFromFile(f.name, f.text, platform || 'aos-cx'))
+      onChange({ snippets: [...list, ...made] })
+      setOpen(made[0].id)
+      setFileMsg(`Added ${made.length} script${made.length === 1 ? '' : 's'}. Comment lines starting with # or ! were left out.`)
+    } catch (e) {
+      setFileMsg((e as Error).message)
+    }
+  }
+  const add = (script = false) => {
+    const sn: Snippet = script
+      ? { id: 'sn-' + Math.random().toString(36).slice(2, 10), name: 'New script', text: '', platform: platform || 'aos-cx', script: true, enter: true, confirm: true, lineDelayMs: 100 }
+      : { id: 'sn-' + Math.random().toString(36).slice(2, 10), name: 'New snippet', text: '', platform: platform || undefined, button: true, enter: true }
     onChange({ snippets: [...list, sn] })
     setOpen(sn.id)
   }
@@ -1122,7 +1138,7 @@ function SnippetsEditor({ settings: s, folders, focus, onChange }: { settings: S
     <div className="set-group">
       <div className="set-group-title">Snippets</div>
       <p className="hint" style={{ margin: '0 16px 10px' }}>
-        Run one with Ctrl+Shift+S, a button, or the Send to many bar. Write variables as {'{{name}}'} or {'{{name:default}}'}: you’re asked for them before sending.
+        Run one with Ctrl+Shift+S, a button, or the Send to many bar. Scripts (multi-line, for example AOS-CX configuration) run with Ctrl+Shift+R and show the lines for a check first. Write variables as {'{{name}}'} or {'{{name:default}}'}: you’re asked for them before sending.
         {' {{host}} {{address}} {{user}} {{folder}} {{date}} {{time}}'} are filled in for each tab.
       </p>
       <div className="snippet-filters">
@@ -1152,6 +1168,12 @@ function SnippetsEditor({ settings: s, folders, focus, onChange }: { settings: S
                 Name
                 <input value={sn.name} autoFocus onChange={(e) => put(sn.id, { name: e.target.value })} />
               </label>
+              {sn.script && (
+                <label>
+                  What it does
+                  <input value={sn.description ?? ''} onChange={(e) => put(sn.id, { description: e.target.value || undefined })} />
+                </label>
+              )}
               <label>
                 Text
                 <textarea rows={Math.min(12, Math.max(3, sn.text.split('\n').length + 1))} spellCheck={false} className="mono" value={sn.text} onChange={(e) => put(sn.id, { text: e.target.value })} />
@@ -1161,6 +1183,19 @@ function SnippetsEditor({ settings: s, folders, focus, onChange }: { settings: S
                 <label className="check">
                   <input type="checkbox" checked={!!sn.enter} onChange={(e) => put(sn.id, { enter: e.target.checked })} /> Press Enter at the end
                 </label>
+                <label className="check" title="Appears in the Ctrl+Shift+R script list">
+                  <input type="checkbox" checked={!!sn.script} onChange={(e) => put(sn.id, { script: e.target.checked || undefined })} /> Script
+                </label>
+                <label className="check" title="Shows the filled-in lines and waits for you to click Send">
+                  <input type="checkbox" checked={!!sn.confirm} onChange={(e) => put(sn.id, { confirm: e.target.checked || undefined })} /> Check before sending
+                </label>
+                <label title="Pause after each line, in milliseconds. Never shorter than the host's own pause.">
+                  Pause between lines (ms)
+                  <input type="number" min={0} max={5000} step={50} value={sn.lineDelayMs ?? 0} onChange={(e) => put(sn.id, { lineDelayMs: Math.min(5000, Math.max(0, Number(e.target.value) || 0)) || undefined })} />
+                </label>
+                <button type="button" className="btn small" onClick={() => void window.kiri.scripts.exportFile(sn.name, sn.text).then((p) => p && setFileMsg(`Saved to ${p}`)).catch((e: Error) => setFileMsg(e.message))}>
+                  Save to a file…
+                </button>
                 <label className="check">
                   <input type="checkbox" checked={!!sn.button} onChange={(e) => put(sn.id, { button: e.target.checked })} /> Show as a button
                 </label>
@@ -1180,9 +1215,18 @@ function SnippetsEditor({ settings: s, folders, focus, onChange }: { settings: S
           )}
         </div>
       ))}
-      <button className="btn" onClick={add}>
-        <Plus size={13} /> Add a snippet
-      </button>
+      <div className="row" style={{ gap: 8 }}>
+        <button className="btn" onClick={() => add()}>
+          <Plus size={13} /> Add a snippet
+        </button>
+        <button className="btn" onClick={() => add(true)}>
+          <Plus size={13} /> Write a script
+        </button>
+        <button className="btn" onClick={() => void importFiles()}>
+          Add scripts from files…
+        </button>
+      </div>
+      {fileMsg && <p className="hint" style={{ margin: '8px 16px' }}>{fileMsg}</p>}
     </div>
   )
 }
