@@ -733,9 +733,11 @@ function Updates() {
     ? u.error
     : u?.latest
       ? u.ready
-        ? `${u.latest.version}${u.latest.prerelease ? ' (beta)' : ''} is downloaded and ready.`
+        ? u.installing
+          ? 'Installing the update. KiriXshell will restart by itself…'
+          : `${u.latest.version}${u.latest.prerelease ? ' (beta)' : ''} is downloaded and ready.`
         : u.downloading
-          ? `Downloading ${u.latest.version}…`
+          ? `Downloading ${u.latest.version}… ${u.percent ?? 0}%`
           : can
             ? `${u.latest.version} is available.`
             : `${u.latest.version} is available. This copy can’t update itself, so download it from GitHub.`
@@ -755,7 +757,7 @@ function Updates() {
           </button>
         )}
         {u?.ready && (
-          <button className="btn small primary" onClick={() => window.kiri.updates.install()}>
+          <button className="btn small primary" disabled={u.installing} onClick={() => window.kiri.updates.install()}>
             Restart to update
           </button>
         )}

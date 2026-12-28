@@ -2,6 +2,7 @@ import { Copy, CornerDownLeft, Download, Lock, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { UpdateInfo } from '@shared/types'
 import { shouldPrompt } from '@shared/updatePrompt'
+import { progressLabel } from '@shared/updateProgress'
 import { terminals } from '../terminals'
 import { Logo } from './Logo'
 
@@ -84,8 +85,8 @@ export function UpdateNotice() {
       window.kiri.app.openExternal(u.latest!.url)
       return close(false)
     }
-    if (u.ready) return window.kiri.updates.install()
     setWaiting(true)
+    if (u.ready) window.kiri.updates.install()
   }
   return (
     <div className="modal-backdrop" onMouseDown={() => !waiting && close(false)}>
@@ -104,10 +105,18 @@ export function UpdateNotice() {
         <div className="confirm-body">
           You have {u.current}.{' '}
           {waiting
-            ? 'Downloading the update, then KiriXshell will restart. Your open sessions will close.'
+            ? 'KiriXshell will install the update and restart by itself. Your open sessions will close.'
             : canInstall && !failed
-              ? 'Update now downloads it if needed, then restarts KiriXshell to install it. Open sessions will close.'
+              ? 'Update now downloads it if needed, then installs it and restarts KiriXshell by itself. Open sessions will close.'
               : 'Update now opens the download page.'}
+          {waiting && !failed && (
+            <div className="update-progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={u.installing || u.ready ? 100 : (u.percent ?? 0)}>
+              <div className="update-progress-bar">
+                <div className={u.installing || u.ready ? 'fill busy' : 'fill'} style={{ width: `${u.installing || u.ready ? 100 : (u.percent ?? 0)}%` }} />
+              </div>
+              <span className="hint">{progressLabel(u)}</span>
+            </div>
+          )}
           {failed && <div className="bad-text">{u.error}</div>}
           {u.latest.notes && (
             <pre className="update-notes">{u.latest.notes.slice(0, 600)}</pre>
@@ -122,7 +131,7 @@ export function UpdateNotice() {
             Later
           </button>
           <button className="btn primary" autoFocus disabled={waiting} onClick={now}>
-            {waiting ? 'Downloading…' : 'Update now'}
+            {waiting ? (u.installing ? 'Installing…' : 'Updating…') : 'Update now'}
           </button>
         </div>
       </div>

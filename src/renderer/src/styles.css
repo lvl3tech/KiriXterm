@@ -702,3 +702,9 @@ button:not(:disabled) { cursor: pointer; }
 .scheme-item { display: flex; align-items: center; gap: 10px; text-align: left; padding: 6px 8px; border-radius: 6px; background: transparent; border: 1px solid transparent; color: inherit; cursor: pointer; }
 .scheme-item:hover { background: rgba(127, 127, 127, 0.12); }
 .scheme-item.on { border-color: var(--accent, #8b6cff); background: rgba(127, 127, 127, 0.16); }
+
+.update-progress { margin-top: 12px; display: flex; flex-direction: column; gap: 6px; }
+.update-progress-bar { height: 6px; border-radius: 3px; background: var(--bg); border: 1px solid var(--line-2); overflow: hidden; }
+.update-progress-bar .fill { height: 100%; background: var(--accent); transition: width 0.2s ease; }
+.update-progress-bar .fill.busy { background-image: linear-gradient(90deg, var(--accent), var(--accent-2, var(--accent)), var(--accent)); background-size: 200% 100%; animation: update-slide 1.2s linear infinite; }
+@keyframes update-slide { to { background-position: -200% 0; } }

@@ -266,6 +266,10 @@ export interface UpdateInfo {
   ready?: boolean
   /** The installer for `latest` is being downloaded now. */
   downloading?: boolean
+  /** Download progress, 0 to 100, while `downloading`. */
+  percent?: number
+  /** The silent installer is about to run and the app is about to close and reopen. */
+  installing?: boolean
   error?: string
 }
 
