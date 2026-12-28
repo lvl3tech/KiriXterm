@@ -261,6 +261,7 @@ export const store = {
   jumpsFor: (host: Host) => lib.resolveJumps(load(), host),
   loginScriptFor: (host: Host) => lib.resolveLoginScript(load(), host),
   effectiveOptions: (host: Host) => lib.effectiveOptions(load(), host, load().settings),
+  explicitLook: (host: Host) => lib.explicitLook(load(), host),
   /** The password of the host's enable credential, if it has one. */
   enableSecret(host: Host): { name?: string; secret?: string } {
     const s = load()

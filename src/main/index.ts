@@ -205,6 +205,11 @@ function registerIpc() {
     if (!h) throw new Error('Host not found')
     return store.effectiveOptions(h)
   })
+  handle('hosts:look', (_e, id: string) => {
+    const h = store.getHost(id)
+    if (!h) throw new Error('Host not found')
+    return store.explicitLook(h)
+  })
   handle('serial:ports', () => listSerialPorts())
 
   handle('folders:list', () => store.listFolders())

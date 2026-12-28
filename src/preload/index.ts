@@ -13,7 +13,8 @@ const api: KiriApi = {
     save: (h, pw) => ipcRenderer.invoke('hosts:save', h, pw),
     remove: (id) => ipcRenderer.invoke('hosts:remove', id),
     move: (id, folderId, beforeId) => ipcRenderer.invoke('hosts:move', id, folderId, beforeId),
-    effective: (id) => ipcRenderer.invoke('hosts:effective', id)
+    effective: (id) => ipcRenderer.invoke('hosts:effective', id),
+    look: (id) => ipcRenderer.invoke('hosts:look', id)
   },
   serial: { ports: () => ipcRenderer.invoke('serial:ports') },
   knownHosts: {

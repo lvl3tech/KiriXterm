@@ -6,14 +6,14 @@ import { Terminal } from '@xterm/xterm'
 import { ChevronDown, ChevronUp, KeyRound, X } from 'lucide-react'
 import { compileRules, makeHighlighter, rulesFor } from '@shared/highlight'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { TERMINAL_OPTION_KEYS, type HostOptions, type SaveOffer, type SessionStatus, type Settings, type TabKind } from '@shared/types'
+import { type HostOptions, type SaveOffer, type SessionStatus, type Settings, type TabKind } from '@shared/types'
 import { handedOff, mirror, terminals } from '../terminals'
 import { toKeystrokes } from '@shared/snippets'
 import { actionFor, keyCapture } from '@shared/shortcuts'
 import { paneBackground, schemeFor, xtermTheme } from '../theme'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { isSingleKeyPrompt, singleKeyAnswer } from '@shared/prompts'
-import { pickScheme } from '@shared/termSchemes'
+import { applyColorOverrides, clampOpacity, pickScheme } from '@shared/termSchemes'
 import { allSchemes } from '../theme'
 import { ContextMenu, errText, type MenuRow } from './ui'
 
@@ -82,7 +82,7 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
   const sidRef = useRef<string>(undefined)
   const look: Settings = { ...settings, ...hostLook }
   const schemeId = schemePreview ?? hostLook?.termScheme
-  const scheme = schemeId ? pickScheme(allSchemes(settings.customSchemes), schemeId, dark) : schemeFor(look, dark)
+  const scheme = applyColorOverrides(schemeId ? pickScheme(allSchemes(settings.customSchemes), schemeId, dark) : schemeFor(look, dark), look)
   const [menu, setMenu] = useState<{ x: number; y: number }>()
   const webgl = useRef<WebglAddon>(undefined)
   /** Turns GPU drawing on or off. If the GPU or driver lets go of the context, drawing falls back to the normal renderer. */
@@ -132,11 +132,12 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
   const loadLook = () => {
     if (tab.kind !== 'host') return
     window.kiri.hosts
+      .look(tab.target)
+      .then((pick) => setHostLook(pick))
+      .catch(() => {})
+    window.kiri.hosts
       .effective(tab.target)
       .then((o) => {
-        const pick: Partial<HostOptions> = {}
-        for (const k of TERMINAL_OPTION_KEYS) if (o[k] !== undefined) (pick as Record<string, unknown>)[k] = o[k]
-        setHostLook(pick)
         autoRef.current = o.autoReconnect
       })
       .catch(() => {})
@@ -559,7 +560,7 @@ export function TerminalView({ tab, active, focused, slot, dark, settings, onSta
   return (
     <div
       className={'terminal-wrap' + (slot !== undefined ? ' in-split' : '') + (focused ? ' focused' : '')}
-      style={{ display: active ? 'flex' : 'none', gridColumn: slot, background: paneBackground(scheme, look.terminalOpacity), padding: look.terminalPadding }}
+      style={{ display: active ? 'flex' : 'none', gridColumn: slot, background: paneBackground(scheme, clampOpacity(look.terminalOpacity)), padding: look.terminalPadding }}
       onMouseDown={() => onFocus?.(tab.id)}
     >
       {header}
