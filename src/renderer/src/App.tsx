@@ -1,6 +1,6 @@
-import { HelpCircle, AppWindow, CodeXml, FolderOpen, Layers3, Link2, Network, PanelsTopLeft, ShieldCheck, SquareTerminal, ChevronDown, ChevronRight, Columns2, FileText, Megaphone, FolderTree, KeyRound, Moon, PanelLeft, Pencil, Plus, RotateCw, LayoutGrid, StickyNote, Search, Settings as SettingsIcon, Sun, X, Zap } from 'lucide-react'
+import { HelpCircle, AppWindow, CodeXml, FolderOpen, Layers3, Link2, Network, PanelsTopLeft, ShieldCheck, SquareTerminal, ChevronDown, ChevronRight, Columns2, FileText, Megaphone, FolderTree, KeyRound, Moon, PanelLeft, Palette, Pencil, Plus, RotateCw, LayoutGrid, StickyNote, Search, Settings as SettingsIcon, Sun, X, Zap } from 'lucide-react'
 import { Fragment, type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { DEFAULT_SERIAL, DEFAULT_SETTINGS, type Credential, type Folder, type Host, type ExportScope, type SessionStatus, type Workspace, type Settings, type ShellProfile, type TrashEntry } from '@shared/types'
+import { DEFAULT_SERIAL, DEFAULT_SETTINGS, type Credential, type Folder, type Host, type HostOptions, type ExportScope, type SessionStatus, type Workspace, type Settings, type ShellProfile, type TrashEntry } from '@shared/types'
 import { CommandPalette } from './components/CommandPalette'
 import { ExportDialog } from './components/ExportDialog'
 import { BulkEditDialog } from './components/BulkEditDialog'
@@ -17,6 +17,7 @@ import { TunnelDialog } from './components/TunnelDialog'
 import { SftpPanel } from './components/SftpPanel'
 import { Sidebar } from './components/Sidebar'
 import { TerminalView, type TabSpec } from './components/TerminalView'
+import { SchemePicker, type SchemeScope } from './components/SchemePicker'
 import { ConfirmDialog, ContextMenu, errText, Resizer, type ConfirmOptions, type ConfirmResult, type MenuRow } from './components/ui'
 import { handedOff, sendToTab, terminals } from './terminals'
 import { ButtonBar, CommandBar, SnippetPicker, VarDialog, type PendingSend, type SendTarget } from './components/Send'
@@ -73,6 +74,11 @@ export function App() {
   const [trashVersion, setTrashVersion] = useState(0)
   const [toast, setToast] = useState<{ msg: string; undo?: string; n: number }>()
   const [confirmState, setConfirmState] = useState<{ opts: ConfirmOptions; resolve: (r: ConfirmResult) => void }>()
+  /** Color scheme picker: the tab it is open for, what it previews, and per-tab choices that are not saved. */
+  const [pickFor, setPickFor] = useState<string>()
+  const [preview, setPreview] = useState<{ tab: string; id?: string }>()
+  const [sessionSchemes, setSessionSchemes] = useState<Record<string, string>>({})
+  const [lookRev, setLookRev] = useState(0)
   const [tabMenu, setTabMenu] = useState<{ x: number; y: number; items: MenuRow[] }>()
   const [reveal, setReveal] = useState<{ id: string; n: number }>()
   const [exportScope, setExportScope] = useState<ExportScope>()
@@ -385,6 +391,7 @@ export function App() {
       items: [
         { label: 'Rename tab…', icon: <Pencil size={14} />, run: () => setRenaming(t.id) },
         { swatches: TAB_COLORS, label: 'Tab color', current: t.color, pick: (color) => patchTab(t.id, { color }) },
+        { label: 'Color scheme…', icon: <Palette size={14} />, run: () => setPickFor(t.id) },
         null,
         { label: 'Move to new window', icon: <AppWindow size={14} />, run: () => detachTab(t.id) },
         { label: 'Reconnect', icon: <RotateCw size={14} />, disabled: t.kind !== 'host' || !isDown(t.id), run: () => terminals.get(t.id)?.reconnect?.() },
@@ -888,6 +895,9 @@ export function App() {
                 onFocus={setFocused}
                 onLog={(id, p) => setLogs((m) => (m[id] === p ? m : { ...m, [id]: p }))}
                 onSnippets={(id) => setSnipFor(id)}
+                schemePreview={preview?.tab === t.id ? preview.id : sessionSchemes[t.id]}
+                lookRev={lookRev}
+                onPickScheme={setPickFor}
                 footer={(() => {
                   const h = hostOfTab(t.id)
                   if (!h || !settings.showButtonBar) return undefined
@@ -1177,6 +1187,45 @@ export function App() {
         />
       )}
       {exportScope && <ExportDialog scope={exportScope} onClose={() => setExportScope(undefined)} />}
+      {pickFor && (() => {
+        const h = hostOfTab(pickFor)
+        const folder = h?.folderId ? byId.get(h.folderId) : undefined
+        const applyScheme = async (scope: SchemeScope, id: string | undefined) => {
+          const tabId = pickFor
+          setPickFor(undefined)
+          setPreview(undefined)
+          const clean = (o: HostOptions): HostOptions | undefined => {
+            if (!id) delete o.termScheme
+            else o.termScheme = id
+            return Object.keys(o).length ? o : undefined
+          }
+          try {
+            if (scope === 'session') {
+              if (id) setSessionSchemes((m) => ({ ...m, [tabId]: id }))
+              return
+            }
+            setSessionSchemes(({ [tabId]: _drop, ...rest }) => rest)
+            if (scope === 'host' && h) await k.hosts.save({ ...h, options: clean({ ...h.options }) })
+            else if (scope === 'folder' && folder) await k.folders.save({ ...folder, defaults: { ...folder.defaults, options: clean({ ...folder.defaults?.options }) } })
+            else if (id) updateSettings(dark ? { termScheme: id } : { termSchemeLight: id })
+            await reloadLibrary()
+            setLookRev((n) => n + 1)
+          } catch (e) {
+            setToast({ msg: errText(e), n: Date.now() })
+          }
+        }
+        return (
+          <SchemePicker
+            current={sessionSchemes[pickFor] ?? h?.options?.termScheme}
+            hostName={h?.name}
+            folderName={folder?.name}
+            custom={settings.customSchemes}
+            onPreview={(id) => setPreview(id ? { tab: pickFor, id } : undefined)}
+            onApply={applyScheme}
+            onClose={() => setPickFor(undefined)}
+          />
+        )
+      })()}
       {tabMenu && <ContextMenu {...tabMenu} onClose={() => setTabMenu(undefined)} />}
       <UpdateNotice />
       <LockScreen />
