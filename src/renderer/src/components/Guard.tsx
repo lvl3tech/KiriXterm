@@ -1,6 +1,7 @@
 import { Copy, CornerDownLeft, Download, Lock, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { UpdateInfo } from '@shared/types'
+import { shouldPrompt } from '@shared/updatePrompt'
 import { terminals } from '../terminals'
 import { Logo } from './Logo'
 
@@ -45,37 +46,86 @@ export function LockScreen() {
   )
 }
 
-/** A quiet note when a newer release is out. The installed app fetches it in the background; the person picks when to restart. */
+const SKIP_KEY = 'update.skipVersion'
+/** Versions the person said "Later" to; lives for this run of the app so we don't nag again. */
+const laterThisSession = new Set<string>()
+
+/**
+ * A dialog in front of the app when a newer release is found (at startup or by the daily check).
+ * "Update now" restarts into the new version (waiting for the download if it is still coming);
+ * "Later" stays quiet until the next launch; "Skip this version" stays quiet until a newer one.
+ */
 export function UpdateNotice() {
   const [u, setU] = useState<UpdateInfo>()
-  const [hidden, setHidden] = useState(() => localStorage.getItem('update.skip') ?? '')
+  const [, bump] = useState(0)
+  const [waiting, setWaiting] = useState(false)
+  const [canInstall, setCanInstall] = useState(false)
   useEffect(() => {
     window.kiri.updates.last().then((x) => x?.latest && setU(x))
+    window.kiri.updates.canInstall().then(setCanInstall)
     return window.kiri.updates.onAvailable(setU)
   }, [])
-  if (!u?.latest || hidden === u.latest.version) return null
-  const later = () => {
-    localStorage.setItem('update.skip', u.latest!.version)
-    setHidden(u.latest!.version)
+  // Update now was pressed while the download was still running: restart as soon as it lands.
+  useEffect(() => {
+    if (waiting && u?.ready) window.kiri.updates.install()
+  }, [waiting, u?.ready])
+  const state = { skipped: localStorage.getItem(SKIP_KEY) ?? undefined, later: laterThisSession }
+  if (!u?.latest || !shouldPrompt(u, state)) return null
+  const v = u.latest.version
+  const close = (skip: boolean) => {
+    laterThisSession.add(v)
+    if (skip) localStorage.setItem(SKIP_KEY, v)
+    setWaiting(false)
+    bump((n) => n + 1)
+  }
+  const failed = !!u.error && !u.downloading && !u.ready
+  const now = () => {
+    if (!canInstall || failed) {
+      window.kiri.app.openExternal(u.latest!.url)
+      return close(false)
+    }
+    if (u.ready) return window.kiri.updates.install()
+    setWaiting(true)
   }
   return (
-    <div className="update-notice">
-      <Download size={14} />
-      <span className="grow">
-        KiriXshell {u.latest.version}
-        {u.latest.prerelease ? ' (beta)' : ''} is {u.ready ? 'ready to install' : 'out'}. You have {u.current}.
-      </span>
-      {u.ready && (
-        <button className="btn small primary" onClick={() => window.kiri.updates.install()}>
-          Restart to update
-        </button>
-      )}
-      <button className={'btn small' + (u.ready ? '' : ' primary')} onClick={() => (window.kiri.app.openExternal(u.latest!.url), later())}>
-        See what’s new
-      </button>
-      <button className="btn small" onClick={later}>
-        Later
-      </button>
+    <div className="modal-backdrop" onMouseDown={() => !waiting && close(false)}>
+      <div
+        className="modal confirm"
+        role="alertdialog"
+        aria-label="Update available"
+        onMouseDown={(e) => e.stopPropagation()}
+        onKeyDown={(e) => e.key === 'Escape' && !waiting && close(false)}
+      >
+        <h2>
+          <Download size={14} style={{ verticalAlign: -2, marginRight: 6 }} />
+          KiriXshell {v}
+          {u.latest.prerelease ? ' (beta)' : ''} is available
+        </h2>
+        <div className="confirm-body">
+          You have {u.current}.{' '}
+          {waiting
+            ? 'Downloading the update, then KiriXshell will restart. Your open sessions will close.'
+            : canInstall && !failed
+              ? 'Update now downloads it if needed, then restarts KiriXshell to install it. Open sessions will close.'
+              : 'Update now opens the download page.'}
+          {failed && <div className="bad-text">{u.error}</div>}
+          {u.latest.notes && (
+            <pre className="update-notes">{u.latest.notes.slice(0, 600)}</pre>
+          )}
+        </div>
+        <div className="modal-actions">
+          <button className="btn" disabled={waiting} onClick={() => close(true)}>
+            Skip this version
+          </button>
+          <span className="spacer" />
+          <button className="btn" disabled={waiting} onClick={() => close(false)}>
+            Later
+          </button>
+          <button className="btn primary" autoFocus disabled={waiting} onClick={now}>
+            {waiting ? 'Downloading…' : 'Update now'}
+          </button>
+        </div>
+      </div>
     </div>
   )
 }
