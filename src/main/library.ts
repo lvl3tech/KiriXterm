@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { TERMINAL_OPTION_KEYS } from '@shared/types'
 import type { Credential, Folder, FolderStats, Host, HostOptions, Settings, TrashEntry, TrashKind } from '@shared/types'
 
 /**
@@ -317,6 +318,12 @@ const OPTION_KEYS: (keyof HostOptions)[] = [
   'lineHeight',
   'cursorStyle',
   'termScheme',
+  'terminalOpacity',
+  'cursorBlink',
+  'colorBackground',
+  'colorForeground',
+  'colorCursor',
+  'colorSelection',
   'scrollback',
   'logAuto',
   'logDir',
@@ -325,6 +332,19 @@ const OPTION_KEYS: (keyof HostOptions)[] = [
   'autoReconnect'
 ]
 
+/** Look options that stay unset until a host or folder chooses them: the global value is applied live in the renderer. */
+const HOST_ONLY_LOOK = new Set<keyof HostOptions>(['termScheme', 'terminalOpacity', 'cursorBlink', 'colorBackground', 'colorForeground', 'colorCursor', 'colorSelection'])
+
+/** Only the terminal look a host or its folders set themselves, so Settings changes still reach an open session live. */
+export function explicitLook(lib: Pick<Library, 'folders'>, host: Host): Partial<HostOptions> {
+  const merged: Record<string, unknown> = {}
+  for (const f of folderPath(lib, host.folderId)) Object.assign(merged, defined(f.defaults?.options))
+  Object.assign(merged, defined(host.options))
+  const out: Record<string, unknown> = {}
+  for (const k of TERMINAL_OPTION_KEYS) if (merged[k] !== undefined) out[k] = merged[k]
+  return out as Partial<HostOptions>
+}
+
 /**
  * A host's settings after inheritance: the host's own value, else the nearest folder's
  * (innermost first), else the global setting.
@@ -332,7 +352,7 @@ const OPTION_KEYS: (keyof HostOptions)[] = [
 export function effectiveOptions(lib: Pick<Library, 'folders'>, host: Host, settings: Settings): Required<HostOptions> {
   const out = {} as Record<keyof HostOptions, unknown>
   // termScheme is left unset until a host or folder chooses one: the global choice differs for light and dark windows.
-  for (const k of OPTION_KEYS) if (k !== 'termScheme') out[k] = settings[k as keyof Settings]
+  for (const k of OPTION_KEYS) if (!HOST_ONLY_LOOK.has(k)) out[k] = settings[k as keyof Settings]
   for (const f of folderPath(lib, host.folderId)) Object.assign(out, defined(f.defaults?.options))
   Object.assign(out, defined(host.options))
   return out as Required<HostOptions>

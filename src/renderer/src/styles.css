@@ -702,3 +702,14 @@ button:not(:disabled) { cursor: pointer; }
 .scheme-item { display: flex; align-items: center; gap: 10px; text-align: left; padding: 6px 8px; border-radius: 6px; background: transparent; border: 1px solid transparent; color: inherit; cursor: pointer; }
 .scheme-item:hover { background: rgba(127, 127, 127, 0.12); }
 .scheme-item.on { border-color: var(--accent, #8b6cff); background: rgba(127, 127, 127, 0.16); }
+
+/* Live appearance preview */
+.look-preview { position: relative; border-radius: 10px; overflow: hidden; border: 1px solid var(--line-2); margin-bottom: 12px; }
+.look-checker { position: absolute; inset: 0; background: repeating-conic-gradient(#8884 0 25%, #8882 0 50%) 0 0 / 16px 16px; }
+.look-pane { position: relative; margin: 0; white-space: pre; overflow: hidden; }
+.look-cursor { display: inline-block; vertical-align: text-bottom; height: 1.1em; }
+.look-cursor.blink { animation: look-blink 1.1s steps(2, start) infinite; }
+@keyframes look-blink { to { visibility: hidden; } }
+.look-colors { display: flex; align-items: center; gap: 8px; }
+.look-colors input[type='color'] { width: 34px; height: 26px; padding: 0; border: 1px solid var(--line-2); border-radius: 6px; background: none; }
+.look-sticky { position: sticky; top: 0; z-index: 3; padding-top: 4px; }

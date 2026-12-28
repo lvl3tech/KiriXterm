@@ -79,3 +79,37 @@ export function toXtermTheme(sc: TermScheme): Record<string, string> {
   ANSI_NAMES.forEach((n, i) => (t[n] = sc.ansi[i]))
   return t
 }
+
+/** "#abc" or "#aabbcc" (any case) as "#aabbcc"; anything else is undefined. */
+export function normalizeHex(v: unknown): string | undefined {
+  if (typeof v !== 'string') return undefined
+  const m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(v.trim())
+  if (!m) return undefined
+  const h = m[1].toLowerCase()
+  return '#' + (h.length === 3 ? [...h].map((c) => c + c).join('') : h)
+}
+
+/** Opacity as a number from 0 to 1; a missing or bad value counts as fully solid. */
+export function clampOpacity(v: unknown): number {
+  const n = typeof v === 'number' ? v : Number(v)
+  if (v === undefined || v === null || v === '' || Number.isNaN(n)) return 1
+  return Math.min(1, Math.max(0, n))
+}
+
+export interface ColorOverrides {
+  colorBackground?: string
+  colorForeground?: string
+  colorCursor?: string
+  colorSelection?: string
+}
+
+/** The scheme with the user's own background, text, cursor and selection colors laid over it. Bad colors are ignored. */
+export function applyColorOverrides(sc: TermScheme, o: ColorOverrides): TermScheme {
+  return {
+    ...sc,
+    background: normalizeHex(o.colorBackground) ?? sc.background,
+    foreground: normalizeHex(o.colorForeground) ?? sc.foreground,
+    cursor: normalizeHex(o.colorCursor) ?? sc.cursor,
+    selection: normalizeHex(o.colorSelection) ?? sc.selection
+  }
+}

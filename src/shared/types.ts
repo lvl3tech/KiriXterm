@@ -142,6 +142,14 @@ export interface HostOptions {
   cursorStyle?: 'block' | 'bar' | 'underline'
   /** Color scheme id for this host or folder, in both light and dark windows. Empty means the Settings choice. */
   termScheme?: string
+  /** 0 to 1: how solid this host's terminal background is. */
+  terminalOpacity?: number
+  cursorBlink?: boolean
+  /** Hex color overrides on top of the scheme. Empty or unset means the scheme's own color. */
+  colorBackground?: string
+  colorForeground?: string
+  colorCursor?: string
+  colorSelection?: string
   scrollback?: number
   /** Start a session log as soon as the host connects. */
   logAuto?: boolean
@@ -160,7 +168,7 @@ export interface HostOptions {
 }
 
 /** Keys of HostOptions that change how the terminal looks, applied in the renderer. */
-export const TERMINAL_OPTION_KEYS = ['fontFamily', 'fontSize', 'lineHeight', 'cursorStyle', 'termScheme', 'scrollback', 'highlightSets', 'pasteLineDelayMs', 'pasteCharDelayMs'] as const
+export const TERMINAL_OPTION_KEYS = ['fontFamily', 'fontSize', 'lineHeight', 'cursorStyle', 'termScheme', 'terminalOpacity', 'cursorBlink', 'colorBackground', 'colorForeground', 'colorCursor', 'colorSelection', 'scrollback', 'highlightSets', 'pasteLineDelayMs', 'pasteCharDelayMs'] as const
 
 /** A reusable login: a username plus a saved password, or a key file. */
 export interface Credential {
@@ -322,8 +330,13 @@ export interface Settings {
   termSchemeLight: string
   /** Schemes imported from Windows Terminal. */
   customSchemes: TermScheme[]
-  /** 0.3 to 1: how solid the terminal's background is. */
+  /** 0 to 1: how solid the terminal's background is. */
   terminalOpacity: number
+  /** Hex color overrides on top of the color scheme (empty = the scheme's own color). */
+  colorBackground: string
+  colorForeground: string
+  colorCursor: string
+  colorSelection: string
   /** Space around the text, in px. */
   terminalPadding: number
   fontWeight: number
@@ -449,6 +462,10 @@ export const DEFAULT_SETTINGS: Settings = {
   termSchemeLight: 'graphite',
   customSchemes: [],
   terminalOpacity: 1,
+  colorBackground: '',
+  colorForeground: '',
+  colorCursor: '',
+  colorSelection: '',
   terminalPadding: 8,
   fontWeight: 400,
   letterSpacing: 0,
@@ -469,6 +486,8 @@ export interface KiriApi {
     move(id: string, folderId?: string, beforeId?: string): Promise<boolean>
     /** The host's options after folder defaults and Settings are applied. */
     effective(id: string): Promise<Required<HostOptions>>
+    /** Only the terminal look this host or its folders set themselves (not Settings values). */
+    look(id: string): Promise<Partial<HostOptions>>
   }
   knownHosts: {
     list(): Promise<{ hostPort: string; fingerprint: string; added?: string }[]>

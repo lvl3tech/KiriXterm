@@ -15,6 +15,8 @@ import { BUILTIN_SCHEMES } from '@shared/termSchemes'
 import { HelpGuide } from './HelpGuide'
 import { ExtensionsPanel, ProfilesPanel, SchemesPanel } from './SettingsExtras'
 import { allSchemes } from '../theme'
+import { LookPreview } from './LookPreview'
+import { normalizeHex } from '@shared/termSchemes'
 
 export type SettingsSection = 'appearance' | 'hosts' | 'terminal' | 'profiles' | 'connections' | 'logging' | 'highlighting' | 'snippets' | 'keyboard' | 'credentials' | 'data' | 'trash' | 'help' | 'about'
 
@@ -103,6 +105,22 @@ export function SettingsPage(p: Props) {
       {unit && <span className="muted">{unit}</span>}
     </span>
   )
+  /** A color picker that starts empty (the scheme's own color) and can be reset. */
+  const colorPick = (key: 'colorBackground' | 'colorForeground' | 'colorCursor' | 'colorSelection', fallback: string) => (
+    <span className="look-colors">
+      <input type="color" value={normalizeHex(s[key]) ?? fallback} onChange={(e) => set({ [key]: e.target.value } as Partial<Settings>)} />
+      <span className="muted">{s[key] ? s[key] : 'Scheme color'}</span>
+      {s[key] && (
+        <button className="btn small ghost" onClick={() => set({ [key]: '' } as Partial<Settings>)}>
+          Reset
+        </button>
+      )}
+    </span>
+  )
+  const previewScheme = (() => {
+    const dark = s.theme === 'system' ? window.matchMedia('(prefers-color-scheme: dark)').matches : s.theme === 'dark'
+    return { dark, id: dark ? s.termScheme : s.termSchemeLight }
+  })()
   const text = (key: keyof Settings, placeholder = '') => (
     <input className="wide" value={s[key] as string} placeholder={placeholder} onChange={(e) => set({ [key]: e.target.value } as Partial<Settings>)} />
   )
@@ -184,13 +202,17 @@ export function SettingsPage(p: Props) {
     { section: 'terminal', label: 'Line height', control: num('lineHeight', 1, 2, 0.05) },
     { section: 'terminal', label: 'Cursor', control: seg('cursorStyle', [['bar', 'Bar'], ['block', 'Block'], ['underline', 'Underline']]) },
     { section: 'terminal', label: 'Blinking cursor', control: toggle('cursorBlink') },
+    { section: 'terminal', label: 'Cursor color', keywords: 'caret colour', control: colorPick('colorCursor', '#c8b7ff') },
+    { section: 'terminal', label: 'Background color', hint: 'Replaces the color scheme’s background.', keywords: 'colour', control: colorPick('colorBackground', '#171b2d') },
+    { section: 'terminal', label: 'Text color', hint: 'Replaces the color scheme’s default text color.', keywords: 'foreground font colour', control: colorPick('colorForeground', '#e3e7f6') },
+    { section: 'terminal', label: 'Selection color', keywords: 'highlight colour', control: colorPick('colorSelection', '#5b4c86') },
     { section: 'terminal', label: 'Scrollback', hint: 'Lines kept per tab.', keywords: 'history buffer', control: num('scrollback', 1000, 200000, 1000, 'lines') },
     { section: 'terminal', label: 'GPU rendering', hint: 'Draws the terminal with WebGL for smooth scrolling and fast output. Auto uses it when this PC supports it and switches back by itself if the graphics driver drops it.', keywords: 'gpu webgl hardware acceleration fast render', control: seg('gpuRendering', [['auto', 'Auto'], ['on', 'On'], ['off', 'Off']]) },
     { section: 'terminal', label: 'Font weight', keywords: 'bold thin', control: num('fontWeight', 100, 900, 100) },
     { section: 'terminal', label: 'Letter spacing', control: num('letterSpacing', -2, 10, 0.5, 'px') },
     { section: 'terminal', label: 'Background opacity', hint: 'Lower values let the window background show through.', keywords: 'transparent translucent', control: (
         <span className="num">
-          <input type="range" min={30} max={100} value={Math.round(s.terminalOpacity * 100)} onChange={(e) => set({ terminalOpacity: Number(e.target.value) / 100 })} />
+          <input type="range" min={0} max={100} value={Math.round(s.terminalOpacity * 100)} onChange={(e) => set({ terminalOpacity: Number(e.target.value) / 100 })} />
           <span className="muted">{Math.round(s.terminalOpacity * 100)}%</span>
         </span>
       ) },
@@ -347,6 +369,11 @@ export function SettingsPage(p: Props) {
                 {x.icon} Open {x.label}
               </button>
             ))}
+            {shown.some((r) => r.section === 'terminal') && (
+              <div className="look-sticky">
+                <LookPreview look={s} schemeId={previewScheme.id} customSchemes={s.customSchemes} dark={previewScheme.dark} />
+              </div>
+            )}
             {SECTIONS.map((x) => {
               const list = shown.filter((r) => r.section === x.id)
               return list.length ? (
@@ -360,6 +387,11 @@ export function SettingsPage(p: Props) {
           </>
         ) : (
           <>
+            {p.section === 'terminal' && (
+              <div className="look-sticky">
+                <LookPreview look={s} schemeId={previewScheme.id} customSchemes={s.customSchemes} dark={previewScheme.dark} />
+              </div>
+            )}
             {shown.length > 0 && <div className="set-group">{renderRows(shown)}</div>}
             {p.section === 'highlighting' && <CustomHighlights settings={s} onChange={set} />}
             {p.section === 'snippets' && <SnippetsEditor settings={s} folders={p.folders} focus={p.focusSnippet} onChange={set} />}
