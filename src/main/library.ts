@@ -316,6 +316,7 @@ const OPTION_KEYS: (keyof HostOptions)[] = [
   'fontSize',
   'lineHeight',
   'cursorStyle',
+  'termScheme',
   'scrollback',
   'logAuto',
   'logDir',
@@ -330,7 +331,8 @@ const OPTION_KEYS: (keyof HostOptions)[] = [
  */
 export function effectiveOptions(lib: Pick<Library, 'folders'>, host: Host, settings: Settings): Required<HostOptions> {
   const out = {} as Record<keyof HostOptions, unknown>
-  for (const k of OPTION_KEYS) out[k] = settings[k as keyof Settings]
+  // termScheme is left unset until a host or folder chooses one: the global choice differs for light and dark windows.
+  for (const k of OPTION_KEYS) if (k !== 'termScheme') out[k] = settings[k as keyof Settings]
   for (const f of folderPath(lib, host.folderId)) Object.assign(out, defined(f.defaults?.options))
   Object.assign(out, defined(host.options))
   return out as Required<HostOptions>

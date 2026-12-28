@@ -1,4 +1,7 @@
+import { useEffect, useState } from 'react'
 import { ENCODINGS, type HostOptions } from '@shared/types'
+import type { TermScheme } from '@shared/termSchemes'
+import { allSchemes } from '../theme'
 
 /**
  * Per-host or per-folder settings. Every field starts as "Inherited": the value then comes from the
@@ -6,6 +9,10 @@ import { ENCODINGS, type HostOptions } from '@shared/types'
  */
 export function HostOptionsEditor({ value, onChange, showLogin = true }: { value?: HostOptions; onChange: (o: HostOptions | undefined) => void; showLogin?: boolean }) {
   const o = value ?? {}
+  const [schemes, setSchemes] = useState<TermScheme[]>([])
+  useEffect(() => {
+    window.kiri.settings.get().then((s) => setSchemes(s.customSchemes)).catch(() => {})
+  }, [])
   const set = <K extends keyof HostOptions>(k: K, v: HostOptions[K] | undefined) => {
     const next = { ...o, [k]: v }
     if (v === undefined || v === '') delete next[k]
@@ -88,6 +95,17 @@ export function HostOptionsEditor({ value, onChange, showLogin = true }: { value
             <option value="bar">Bar</option>
             <option value="block">Block</option>
             <option value="underline">Underline</option>
+          </select>
+        </label>
+        <label>
+          Color scheme
+          <select value={o.termScheme ?? ''} onChange={(e) => set('termScheme', e.target.value || undefined)}>
+            <option value="">Inherited</option>
+            {allSchemes(schemes).map((x) => (
+              <option key={x.id} value={x.id}>
+                {x.name}
+              </option>
+            ))}
           </select>
         </label>
         <label>

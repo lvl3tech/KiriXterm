@@ -140,6 +140,8 @@ export interface HostOptions {
   fontSize?: number
   lineHeight?: number
   cursorStyle?: 'block' | 'bar' | 'underline'
+  /** Color scheme id for this host or folder, in both light and dark windows. Empty means the Settings choice. */
+  termScheme?: string
   scrollback?: number
   /** Start a session log as soon as the host connects. */
   logAuto?: boolean
@@ -158,7 +160,7 @@ export interface HostOptions {
 }
 
 /** Keys of HostOptions that change how the terminal looks, applied in the renderer. */
-export const TERMINAL_OPTION_KEYS = ['fontFamily', 'fontSize', 'lineHeight', 'cursorStyle', 'scrollback', 'highlightSets', 'pasteLineDelayMs', 'pasteCharDelayMs'] as const
+export const TERMINAL_OPTION_KEYS = ['fontFamily', 'fontSize', 'lineHeight', 'cursorStyle', 'termScheme', 'scrollback', 'highlightSets', 'pasteLineDelayMs', 'pasteCharDelayMs'] as const
 
 /** A reusable login: a username plus a saved password, or a key file. */
 export interface Credential {
@@ -338,6 +340,8 @@ export interface Settings {
   copyOnSelect: boolean
   rightClickPaste: boolean
   multilinePasteWarning: boolean
+  /** Answer the first-time host key question (y/n) with one keypress, no Enter. */
+  singleKeyYesNo: boolean
   bell: 'none' | 'flash' | 'sound'
   defaultShell: string
   confirmCloseConnected: boolean
@@ -406,6 +410,7 @@ export const DEFAULT_SETTINGS: Settings = {
   copyOnSelect: false,
   rightClickPaste: true,
   multilinePasteWarning: true,
+  singleKeyYesNo: true,
   bell: 'flash',
   defaultShell: '',
   confirmCloseConnected: true,
