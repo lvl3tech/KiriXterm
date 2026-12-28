@@ -1,0 +1,50 @@
+# Tags a release when the version in package.json changes on main, then starts the build that publishes it.
+#
+# Tags pushed with the built-in GITHUB_TOKEN never trigger other workflows, but workflow_dispatch is allowed.
+# So after tagging this runs build-windows.yml on the new tag ref. That is the same run a manually pushed
+# tag would have produced (github.ref is refs/tags/vX.Y.Z), so the tag check and the publish job work unchanged.
+# No personal access token or extra secret is needed.
+name: Tag release
+
+on:
+  push:
+    branches: [main]
+    paths: [package.json]
+  workflow_dispatch:
+
+permissions:
+  contents: write # push the tag
+  actions: write # dispatch the build
+
+concurrency:
+  group: tag-release
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Tag the version and start the build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          name=$(node -p "require('./package.json').name")
+          version=$(node -p "require('./package.json').version")
+          if [ "$name" != "kirixterm" ] && [ "$name" != "kirixshell" ]; then
+            echo "::error::Unexpected package name '$name'"; exit 1
+          fi
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Version '$version' is not a plain x.y.z release, not tagging."; exit 0
+          fi
+          tag="v$version"
+          if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null 2>&1; then
+            echo "Tag $tag already exists, nothing to do."; exit 0
+          fi
+          git tag "$tag" "$GITHUB_SHA"
+          git push origin "refs/tags/$tag"
+          echo "Pushed $tag at $GITHUB_SHA"
+          gh workflow run build-windows.yml --ref "$tag"
+          echo "Started the release build for $tag"
